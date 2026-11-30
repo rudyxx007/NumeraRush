@@ -8,7 +8,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), wasm(), topLevelAwait()],
   optimizeDeps: {
     exclude: ['@journeyapps/wa-sqlite', '@powersync/web'],
-    include: ['@powersync/web > js-logger'],
   },
   worker: {
     format: 'es',

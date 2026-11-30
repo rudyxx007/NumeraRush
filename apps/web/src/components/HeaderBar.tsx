@@ -6,9 +6,20 @@ import { exitRoom } from '../lib/route';
 import { FX_VARIANTS, useFxStore } from '../store/fx-store';
 import { useGameStore } from '../store/game-store';
 
-function Readout({ tone, children }: { tone: string; children: ReactNode }) {
+function Readout({
+  tone,
+  title,
+  children,
+}: {
+  tone: string;
+  title?: string;
+  children: ReactNode;
+}) {
   return (
-    <span className="mono flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+    <span
+      title={title}
+      className="mono flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft"
+    >
       <span className={`dot ${tone}`} aria-hidden="true" />
       {children}
     </span>
@@ -56,6 +67,9 @@ export function HeaderBar() {
     : syncStatus.connecting || syncStatus.connected
       ? 'syncing'
       : 'off';
+  const syncTitle =
+    syncStatus.downloadError?.message ??
+    (synced ? 'PowerSync local SQLite replica synced' : 'PowerSync local SQLite status');
 
   return (
     <header className="sticky top-0 z-40 border-b border-ink bg-paper">
@@ -78,7 +92,9 @@ export function HeaderBar() {
         <nav aria-label="Main navigation" className="ml-auto flex items-center gap-3 sm:gap-5">
           <div className="hidden items-center gap-3 lg:flex">
             <Readout tone={wsTone}>ws {wsLabel}</Readout>
-            <Readout tone={syncTone}>sqlite {syncLabel}</Readout>
+            <Readout tone={syncTone} title={syncTitle}>
+              sqlite {syncLabel}
+            </Readout>
             <span className="h-5 w-px bg-rule" aria-hidden="true" />
           </div>
 
@@ -163,7 +179,9 @@ export function HeaderBar() {
 
       <div className="shell flex items-center gap-3 pb-2 lg:hidden">
         <Readout tone={wsTone}>ws {wsLabel}</Readout>
-        <Readout tone={syncTone}>sqlite {syncLabel}</Readout>
+        <Readout tone={syncTone} title={syncTitle}>
+          sqlite {syncLabel}
+        </Readout>
       </div>
     </header>
   );

@@ -1,10 +1,12 @@
-import { PowerSyncDatabase } from '@powersync/web';
+import { PowerSyncDatabase, createConsoleLogger } from '@powersync/web';
 import { PowerSyncConnector } from './powersync-connector';
 import { AppSchema } from './powersync-schema';
 
 export const powerSyncDb = new PowerSyncDatabase({
   schema: AppSchema,
-  database: { dbFilename: 'numera-rush.sqlite' },
+  database: { dbFilename: 'numera-rush.sqlite', vfs: 'auto' },
+  // Dev builds get console output for worker, auth and sync-stream errors; production stays quiet.
+  ...(import.meta.env.DEV ? { logger: createConsoleLogger() } : {}),
 });
 
 let connection: Promise<void> | null = null;
