@@ -7,6 +7,7 @@ WORKDIR /app
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile
 
 COPY packages/shared packages/shared
@@ -25,11 +26,13 @@ ENV NODE_ENV=production \
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
 RUN pnpm install --frozen-lockfile --prod --filter @numera/server...
 
 COPY --from=build /app/packages/shared/src packages/shared/src
 COPY --from=build /app/apps/server/dist apps/server/dist
 
+USER node
 WORKDIR /app/apps/server
 EXPOSE 4000
 CMD ["node", "dist/index.js"]

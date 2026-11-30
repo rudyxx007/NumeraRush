@@ -58,6 +58,7 @@ export interface ISupabaseRepo {
   verifyUserToken(jwt: string): Promise<{ userId: string } | null>;
   upsertLiveProgress(row: LiveProgressInsert): Promise<void>;
   deleteRoomLiveProgress(roomCode: string): Promise<void>;
+  pruneStaleLiveProgress(olderThanIso: string): Promise<void>;
   insertMatchResults(rows: MatchResultInsert[]): Promise<void>;
   recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>>;
 }
@@ -153,6 +154,21 @@ export class SupabaseRepo implements ISupabaseRepo {
       }
     } catch (error) {
       console.error('[supabase] deleteRoomLiveProgress threw', error);
+    }
+  }
+
+  async pruneStaleLiveProgress(olderThanIso: string): Promise<void> {
+    if (this.devMode) return;
+    try {
+      const { error } = await (this.client as SupabaseClient)
+        .from('live_progress')
+        .delete()
+        .lt('updated_at', olderThanIso);
+      if (error) {
+        console.error('[supabase] pruneStaleLiveProgress rejected', error.message);
+      }
+    } catch (error) {
+      console.error('[supabase] pruneStaleLiveProgress threw', error);
     }
   }
 

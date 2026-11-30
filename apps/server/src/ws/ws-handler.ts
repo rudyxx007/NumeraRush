@@ -1,8 +1,13 @@
 import { ClientMessageSchema, type ErrorCode, type ServerMessage } from '@numera/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ISupabaseRepo } from '../db/supabase-repo';
+import { env } from '../env';
 import type { RoomManager } from '../rooms/room-manager';
 import type { SocketSink } from '../rooms/types';
+
+const RATE_LIMIT_MAX_MESSAGES = 30;
+const RATE_LIMIT_WINDOW_MS = 1000;
+const RATE_LIMIT_MAX_STRIKES = 3;
 
 interface ConnectionState {
   userId: string | null;
@@ -13,6 +18,7 @@ interface ConnectionState {
 export interface WsHandlerDeps {
   repo: ISupabaseRepo;
   rooms: RoomManager;
+  allowedOrigins: string[];
 }
 
 /**
@@ -21,7 +27,18 @@ export interface WsHandlerDeps {
  * messages are rejected until AUTH succeeds.
  */
 export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): void {
-  app.get('/ws', { websocket: true }, (socket) => {
+  app.get('/ws', { websocket: true }, (socket, request) => {
+    const origin = request.headers.origin;
+    if (
+      env.NODE_ENV === 'production' &&
+      origin !== undefined &&
+      !deps.allowedOrigins.includes('*') &&
+      !deps.allowedOrigins.includes(origin)
+    ) {
+      socket.close(1008, 'Origin not allowed');
+      return;
+    }
+
     const state: ConnectionState = { userId: null, playerName: '', roomCode: null };
 
     const sink: SocketSink = {
@@ -33,6 +50,27 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
 
     const send = (message: ServerMessage): void => sink.send(JSON.stringify(message));
     const fail = (code: ErrorCode, message: string): void => send({ type: 'ERROR', code, message });
+
+    // Sliding window: 30 messages per second, and three consecutive breaches
+    // close the connection outright.
+    const recentMessages: number[] = [];
+    let rateStrikes = 0;
+    const allowMessage = (): boolean => {
+      const now = Date.now();
+      while (recentMessages.length > 0 && now - (recentMessages[0] ?? 0) >= RATE_LIMIT_WINDOW_MS) {
+        recentMessages.shift();
+      }
+      if (recentMessages.length >= RATE_LIMIT_MAX_MESSAGES) {
+        rateStrikes += 1;
+        if (rateStrikes >= RATE_LIMIT_MAX_STRIKES) {
+          socket.close(1008, 'Rate limit exceeded');
+        }
+        return false;
+      }
+      rateStrikes = 0;
+      recentMessages.push(now);
+      return true;
+    };
 
     const handleMessage = async (raw: unknown): Promise<void> => {
       let parsed: unknown;
@@ -50,6 +88,12 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
       }
 
       const message = result.data;
+
+      if (message.type === 'PING') {
+        // Heartbeats work before AUTH so cold or idle clients stay attached.
+        send({ type: 'PONG' });
+        return;
+      }
 
       if (message.type === 'AUTH') {
         const user = await deps.repo.verifyUserToken(message.token);
@@ -80,7 +124,7 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
               botTier: message.botTier,
             },
           );
-          state.roomCode = room.code;
+          if (room) state.roomCode = room.code;
           break;
         }
         case 'JOIN_ROOM': {
@@ -135,6 +179,10 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
     let queue: Promise<void> = Promise.resolve();
 
     socket.on('message', (raw: unknown) => {
+      if (!allowMessage()) {
+        fail('RATE_LIMITED', 'Too many messages, slow down');
+        return;
+      }
       queue = queue
         .then(() => handleMessage(raw))
         .catch((error: unknown) => {
@@ -144,7 +192,7 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
 
     socket.on('close', () => {
       if (state.userId) {
-        deps.rooms.handleDisconnect(state.userId);
+        deps.rooms.handleDisconnect(state.userId, sink);
       }
     });
   });

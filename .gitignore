@@ -39,3 +39,7 @@ transcripts/
 
 # Local codebase snapshot dump
 numerarush-codebase.txt
+
+# Local runtime data and deploy metadata
+data/
+.vercel/

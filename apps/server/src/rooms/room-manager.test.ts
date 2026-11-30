@@ -37,6 +37,7 @@ class MockRepo implements ISupabaseRepo {
   readonly progress = new Map<string, LiveProgressInsert>();
   readonly results: MatchResultInsert[] = [];
   readonly deletedRooms: string[] = [];
+  readonly prunedBefore: string[] = [];
   eloCalls = 0;
 
   async verifyUserToken(jwt: string): Promise<{ userId: string } | null> {
@@ -49,6 +50,10 @@ class MockRepo implements ISupabaseRepo {
 
   async deleteRoomLiveProgress(roomCode: string): Promise<void> {
     this.deletedRooms.push(roomCode);
+  }
+
+  async pruneStaleLiveProgress(olderThanIso: string): Promise<void> {
+    this.prunedBefore.push(olderThanIso);
   }
 
   async insertMatchResults(rows: MatchResultInsert[]): Promise<void> {
@@ -164,6 +169,7 @@ describe('RoomManager', () => {
       { userId: 'u1', playerName: 'Host', socket: hostSocket },
       { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
     );
+    if (!room) throw new Error('room was not created');
 
     expect(room.code).toBe('ABC123');
     expect(room.phase).toBe('waiting');
@@ -378,6 +384,7 @@ describe('RoomManager', () => {
       { userId: 'u1', playerName: 'Host', socket: hostSocket },
       { difficulty: 'easy', totalRounds: 1, mode: 'bot', botTier: 'rookie' },
     );
+    if (!room) throw new Error('room was not created');
 
     expect(room.phase).toBe('playing');
     expect(room.players.size).toBe(2);
@@ -432,6 +439,68 @@ describe('RoomManager', () => {
     expect(error?.code).toBe('STALE_ROUND');
     expect(guestSocket.last('BOARD_UPDATE')).toBeUndefined();
     expect(guestSocket.last('ROOM_STATE')?.movesCompleted).toBe(0);
+  });
+
+  it('ignores a close event from a socket replaced by a reconnect', async () => {
+    const repo = new MockRepo();
+    const manager = makeManager(repo);
+    const oldSocket = new FakeSocket();
+    const guestSocket = new FakeSocket();
+
+    manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: oldSocket },
+      { difficulty: 'easy', totalRounds: 3, mode: 'pvp' },
+    );
+    manager.joinRoom('ABC123', { userId: 'u2', playerName: 'Guest', socket: guestSocket });
+    manager.setReady('u1', true);
+    manager.setReady('u2', true);
+
+    const reconnectToken = oldSocket.last('ROOM_STATE')?.reconnectToken ?? '';
+    const newSocket = new FakeSocket();
+    expect(manager.reconnect('abc123', reconnectToken, newSocket)).toEqual({
+      userId: 'u1',
+      roomCode: 'ABC123',
+    });
+
+    manager.handleDisconnect('u1', oldSocket);
+
+    const player = manager.getRoom('ABC123')?.players.get('u1');
+    expect(player?.connected).toBe(true);
+    expect(player?.socket).toBe(newSocket);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushMicrotasks();
+
+    expect(guestSocket.last('MATCH_OVER')).toBeUndefined();
+    expect(manager.getRoom('ABC123')?.players.has('u1')).toBe(true);
+  });
+
+  it('refuses to create rooms past capacity and reports SERVER_FULL', () => {
+    const repo = new MockRepo();
+    const manager = new RoomManager({
+      repo,
+      puzzleFactory: makePuzzle,
+      random: () => 0.5,
+      roomCodeFactory: () => 'cap001',
+      maxRooms: 1,
+    });
+    const firstSocket = new FakeSocket();
+    const secondSocket = new FakeSocket();
+
+    const first = manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: firstSocket },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+    expect(first).not.toBeNull();
+
+    const second = manager.createRoom(
+      { userId: 'u2', playerName: 'Other', socket: secondSocket },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+
+    expect(second).toBeNull();
+    expect(manager.activeRoomCount).toBe(1);
+    expect(secondSocket.last('ERROR')?.code).toBe('SERVER_FULL');
   });
 
   it('propagates a live display-name change to the room and persisted progress', async () => {

@@ -39,6 +39,7 @@ import {
 import type { PlayerRuntime, RoomRuntime, RoundRuntime, SocketSink } from './types';
 
 const roomCodeAlphabet = customAlphabet(ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH);
+const MAX_ACTIVE_ROOMS = 500;
 
 export interface PlayerIdentity {
   userId: string;
@@ -61,6 +62,7 @@ export interface RoomManagerOptions {
   roomCodeFactory?: () => string;
   reconnectTokenFactory?: () => string;
   matchIdFactory?: () => string;
+  maxRooms?: number;
 }
 
 interface RoundOutcome {
@@ -85,6 +87,7 @@ export class RoomManager {
   private readonly roomCodeFactory: () => string;
   private readonly reconnectTokenFactory: () => string;
   private readonly matchIdFactory: () => string;
+  private readonly maxRooms: number;
 
   constructor(options: RoomManagerOptions = {}) {
     const random = options.random ?? Math.random;
@@ -96,6 +99,7 @@ export class RoomManager {
     this.roomCodeFactory = options.roomCodeFactory ?? (() => roomCodeAlphabet());
     this.reconnectTokenFactory = options.reconnectTokenFactory ?? (() => nanoid(24));
     this.matchIdFactory = options.matchIdFactory ?? (() => `match_${nanoid(12)}`);
+    this.maxRooms = options.maxRooms ?? MAX_ACTIVE_ROOMS;
   }
 
   get activeRoomCount(): number {
@@ -106,7 +110,16 @@ export class RoomManager {
     return this.rooms.get(normalizeRoomCode(roomCode));
   }
 
-  createRoom(identity: PlayerIdentity, input: CreateRoomInput): RoomRuntime {
+  createRoom(identity: PlayerIdentity, input: CreateRoomInput): RoomRuntime | null {
+    if (this.rooms.size >= this.maxRooms) {
+      this.sendErrorToSocket(
+        identity.socket,
+        'SERVER_FULL',
+        'Server is at room capacity, please retry shortly',
+      );
+      return null;
+    }
+
     this.detachExisting(identity.userId);
 
     const timestamp = this.now();
@@ -366,10 +379,14 @@ export class RoomManager {
     this.persistProgress(room);
   }
 
-  handleDisconnect(userId: string): void {
+  handleDisconnect(userId: string, socket?: SocketSink): void {
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
     if (!room || !player || player.isBot) return;
+
+    // A socket that already lost the race to a newer connection must never tear
+    // down the live one or start a grace timer for it.
+    if (socket !== undefined && player.socket !== socket) return;
 
     player.connected = false;
     player.socket = null;
@@ -390,6 +407,13 @@ export class RoomManager {
 
     this.broadcastRoomState(room);
     this.persistProgress(room);
+  }
+
+  /** Tear every room down: used during shutdown so no timer fires afterwards. */
+  destroyAll(): void {
+    for (const roomCode of [...this.rooms.keys()]) {
+      this.destroyRoom(roomCode);
+    }
   }
 
   /** Drop rooms that have been idle for 15 minutes. */

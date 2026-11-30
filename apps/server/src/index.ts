@@ -17,12 +17,18 @@ const repo = new SupabaseRepo({
   serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
 });
 const rooms = new RoomManager({ repo });
+const allowedOrigins = env.CORS_ORIGIN.split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+// Rows orphaned by a crash or a Render restart are unreadable anyway; clear them.
+void repo.pruneStaleLiveProgress(new Date(Date.now() - 60 * 60 * 1000).toISOString());
 
 await app.register(cors, {
-  origin: env.CORS_ORIGIN.split(',').map((origin) => origin.trim()),
+  origin: allowedOrigins,
   credentials: false,
 });
-await app.register(websocket);
+await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
 app.get('/healthz', async () => ({
   status: 'ok',
@@ -30,7 +36,7 @@ app.get('/healthz', async () => ({
   uptimeSec: Math.round((Date.now() - startedAtMs) / 1000),
 }));
 
-registerWsHandler(app, { repo, rooms });
+registerWsHandler(app, { repo, rooms, allowedOrigins });
 
 const idleSweeper = setInterval(() => {
   rooms.sweepIdleRooms();
@@ -40,6 +46,7 @@ idleSweeper.unref();
 const shutdown = async (signal: string): Promise<void> => {
   app.log.info(`Received ${signal}, shutting down`);
   clearInterval(idleSweeper);
+  rooms.destroyAll();
   await app.close();
   process.exit(0);
 };

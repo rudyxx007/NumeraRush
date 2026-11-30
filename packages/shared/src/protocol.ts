@@ -56,6 +56,8 @@ export const ErrorCodeSchema = z.enum([
   'UNAUTHORIZED',
   'STALE_ROUND',
   'BAD_PAYLOAD',
+  'RATE_LIMITED',
+  'SERVER_FULL',
 ]);
 export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
@@ -157,6 +159,10 @@ export const LeaveRoomMessageSchema = z.object({
   type: z.literal('LEAVE_ROOM'),
 });
 
+export const PingMessageSchema = z.object({
+  type: z.literal('PING'),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion('type', [
   AuthMessageSchema,
   CreateRoomMessageSchema,
@@ -169,6 +175,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ResetBoardMessageSchema,
   RematchMessageSchema,
   LeaveRoomMessageSchema,
+  PingMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -183,6 +190,7 @@ export type UndoMoveMessage = z.infer<typeof UndoMoveMessageSchema>;
 export type ResetBoardMessage = z.infer<typeof ResetBoardMessageSchema>;
 export type RematchMessage = z.infer<typeof RematchMessageSchema>;
 export type LeaveRoomMessage = z.infer<typeof LeaveRoomMessageSchema>;
+export type PingMessage = z.infer<typeof PingMessageSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Server -> Client                                                    */
@@ -256,6 +264,10 @@ export const ErrorMessageSchema = z.object({
   message: z.string(),
 });
 
+export const PongMessageSchema = z.object({
+  type: z.literal('PONG'),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion('type', [
   AuthOkMessageSchema,
   RoomStateMessageSchema,
@@ -264,6 +276,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   RoundOverMessageSchema,
   MatchOverMessageSchema,
   ErrorMessageSchema,
+  PongMessageSchema,
 ]);
 
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
@@ -274,3 +287,4 @@ export type OpponentProgressMessage = z.infer<typeof OpponentProgressMessageSche
 export type RoundOverMessage = z.infer<typeof RoundOverMessageSchema>;
 export type MatchOverMessage = z.infer<typeof MatchOverMessageSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
+export type PongMessage = z.infer<typeof PongMessageSchema>;

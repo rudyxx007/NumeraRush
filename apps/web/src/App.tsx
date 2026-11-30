@@ -13,6 +13,23 @@ import { markLobbyView, pushRoomView, replaceLobbyView, roomCodeFromUrl } from '
 import { useFxStore } from './store/fx-store';
 import { useGameStore } from './store/game-store';
 
+const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? 'ws://localhost:4000/ws';
+
+function healthzUrl(wsUrl: string): string {
+  return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws\/?$/, '/healthz');
+}
+
+/** Best-effort wake-up so Render leaves its cold start before the socket retries. */
+function wakeServer(): void {
+  try {
+    void fetch(healthzUrl(WS_URL)).catch(() => {
+      // The WebSocket retry loop is the fallback; a failed ping changes nothing.
+    });
+  } catch {
+    // Malformed URL: ignore silently.
+  }
+}
+
 function ErrorToast() {
   const error = useGameStore((state) => state.error);
   const dismiss = useGameStore((state) => state.dismissError);
@@ -62,6 +79,7 @@ export default function App() {
       seedDevScene(devScene);
       return;
     }
+    wakeServer();
     connect();
   }, [connect, devScene]);
 

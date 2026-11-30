@@ -227,7 +227,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         getToken: ensureAccessToken,
         getPlayerName: () => get().playerName,
         onMessage: handleMessage,
-        onStatus: (wsStatus) => set({ wsStatus }),
+        onStatus: (wsStatus) =>
+          set((state) => ({
+            wsStatus,
+            // AUTH_OK is per connection: never let a stale userId re-enable the
+            // lobby buttons while the socket is down or re-authenticating.
+            ...(wsStatus === 'disconnected' || wsStatus === 'connecting' ? { userId: null } : {}),
+          })),
         onError: (message) => disconnectNotice(message),
       });
       client.connect();

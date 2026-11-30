@@ -44,11 +44,13 @@ export function LobbyView() {
   const createRoom = useGameStore((state) => state.createRoom);
   const joinRoom = useGameStore((state) => state.joinRoom);
   const wsStatus = useGameStore((state) => state.wsStatus);
+  const userId = useGameStore((state) => state.userId);
 
   const [difficulty, setDifficulty] = useState<Difficulty>('easy');
   const [totalRounds, setTotalRounds] = useState<RoundCount>(1);
   const [botTier, setBotTier] = useState<BotTier>('rookie');
   const [roomCode, setRoomCode] = useState('');
+  const [coldStart, setColdStart] = useState(false);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('room');
@@ -56,7 +58,17 @@ export function LobbyView() {
   }, []);
 
   const preset = DIFFICULTIES[difficulty];
-  const online = wsStatus === 'connected';
+  // Room actions stay locked until the server has actually acknowledged AUTH.
+  const online = wsStatus === 'connected' && userId !== null;
+
+  useEffect(() => {
+    if (online) {
+      setColdStart(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setColdStart(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [online]);
 
   return (
     <main className="pb-20 pt-10 sm:pt-14">
@@ -187,7 +199,11 @@ export function LobbyView() {
                 </button>
                 <p className="mono mt-2 flex items-center justify-center gap-1.5 text-center text-[10px] text-ink-soft">
                   <DoorOpen size={11} />
-                  {online ? 'authoritative server online' : 'connecting to the game server'}
+                  {online
+                    ? 'authoritative server online'
+                    : coldStart
+                      ? 'Waking up the game server (free tier takes ~30s on cold start)...'
+                      : 'connecting to the game server'}
                 </p>
               </div>
             </div>

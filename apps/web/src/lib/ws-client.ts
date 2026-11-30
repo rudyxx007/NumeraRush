@@ -10,6 +10,8 @@ export interface ReconnectSession {
 const SESSION_KEY = 'numera-rush:reconnect';
 const MIN_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 5000;
+const HEARTBEAT_INTERVAL_MS = 25_000;
+const INACTIVITY_TIMEOUT_MS = 60_000;
 
 export function readReconnectSession(storage?: Storage): ReconnectSession | null {
   const store = storage ?? sessionStorage;
@@ -57,6 +59,8 @@ export interface WsClientOptions {
 export class WsClient {
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastActivityMs = 0;
   private attempts = 0;
   private stopped = true;
   private authenticating = false;
@@ -70,6 +74,7 @@ export class WsClient {
 
   disconnect(): void {
     this.stopped = true;
+    this.stopHeartbeat();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -103,11 +108,14 @@ export class WsClient {
 
     socket.addEventListener('open', () => {
       this.attempts = 0;
+      this.lastActivityMs = Date.now();
+      this.startHeartbeat();
       this.options.onStatus('connected');
       void this.authenticate();
     });
 
     socket.addEventListener('message', (event: MessageEvent) => {
+      this.lastActivityMs = Date.now();
       let parsed: unknown;
       try {
         parsed = JSON.parse(String(event.data));
@@ -120,6 +128,7 @@ export class WsClient {
     });
 
     socket.addEventListener('close', () => {
+      this.stopHeartbeat();
       if (this.socket === socket) this.socket = null;
       this.options.onStatus('disconnected');
       this.scheduleReconnect();
@@ -128,6 +137,27 @@ export class WsClient {
     socket.addEventListener('error', () => {
       socket.close();
     });
+  }
+
+  /** PING every 25s; if nothing at all arrives for a minute, force a reconnect. */
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      const socket = this.socket;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - this.lastActivityMs > INACTIVITY_TIMEOUT_MS) {
+        socket.close();
+        return;
+      }
+      this.send({ type: 'PING' });
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   private async authenticate(): Promise<void> {
