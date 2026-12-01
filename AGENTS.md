@@ -54,7 +54,7 @@ exit `0`.
 
 ## Boundaries
 
-- Never commit `.env` files, Supabase service-role keys, or hardcoded PowerSync tokens.
+- Never commit `.env` files, Supabase secret keys (`SUPABASE_SECRET_KEY`), or hardcoded PowerSync tokens.
   Only `.env.example` templates belong in Git.
 - Never swap core libraries for alternatives (no Express, Socket.IO, ESLint/Prettier,
   MUI/Chakra, or Redux) without explicit approval.

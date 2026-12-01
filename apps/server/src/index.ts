@@ -14,7 +14,7 @@ const app = Fastify({
 
 const repo = new SupabaseRepo({
   url: env.SUPABASE_URL,
-  serviceRoleKey: env.SUPABASE_SERVICE_ROLE_KEY,
+  secretKey: env.SUPABASE_SECRET_KEY,
 });
 const rooms = new RoomManager({ repo });
 const allowedOrigins = env.CORS_ORIGIN.split(',')

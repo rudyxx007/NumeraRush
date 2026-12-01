@@ -89,7 +89,7 @@ export class SupabaseRepo implements ISupabaseRepo {
   private readonly client: SupabaseClient | null;
   private readonly devMode: boolean;
 
-  constructor(config: { url?: string; serviceRoleKey?: string }) {
+  constructor(config: { url?: string; secretKey?: string }) {
     this.devMode = !isSupabaseConfigured;
     if (this.devMode) {
       console.warn(
@@ -98,7 +98,7 @@ export class SupabaseRepo implements ISupabaseRepo {
       this.client = null;
       return;
     }
-    this.client = createClient(config.url as string, config.serviceRoleKey as string, {
+    this.client = createClient(config.url as string, config.secretKey as string, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   }

@@ -17,7 +17,7 @@ const EnvSchema = z.object({
   HOST: z.string().min(1).default('127.0.0.1'),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
   SUPABASE_URL: z.string().optional().default(''),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
+  SUPABASE_SECRET_KEY: z.string().optional().default(''),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
 });
 
@@ -50,13 +50,13 @@ function isUsableSupabaseConfig(url: string | undefined, key: string | undefined
 
 export const isSupabaseConfigured = isUsableSupabaseConfig(
   env.SUPABASE_URL,
-  env.SUPABASE_SERVICE_ROLE_KEY,
+  env.SUPABASE_SECRET_KEY,
 );
 
 // Production must never start in dev mode: without credentials every token
 // would be trusted and gameplay would run authority-free.
 if (env.NODE_ENV === 'production' && !isSupabaseConfigured) {
   throw new Error(
-    'INVALID_ENV: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when NODE_ENV=production',
+    'INVALID_ENV: SUPABASE_URL and SUPABASE_SECRET_KEY are required when NODE_ENV=production',
   );
 }

@@ -67,7 +67,7 @@ Server (`apps/server/.env`):
 | `PORT` | HTTP/WS port (default `4000`) |
 | `CORS_ORIGIN` | Allowed browser origin (default `http://localhost:5173`) |
 | `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service-role key used for authoritative writes |
+| `SUPABASE_SECRET_KEY` | Secret key (service-role) used for authoritative writes |
 
 Web (`apps/web/.env`):
 
@@ -98,7 +98,7 @@ docker compose up --build
 
 1. **Supabase:** create a project, enable **Auth → Providers → Anonymous Sign-Ins**, then run `infra/supabase/001_init.sql` in the SQL editor. Copy the project URL, anon key, service-role key, and the direct Postgres URI.
 2. **PowerSync:** create an instance against the Supabase direct URI, enable **Use Supabase Auth** under Client Auth, and deploy the sync streams in `infra/powersync/sync-config.yaml`.
-3. **Deploy the server:** build `apps/server/Dockerfile` on Render/Fly.io (or any Node 22 host) with `PORT`, `HOST=0.0.0.0`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. Check `GET /healthz`.
+3. **Deploy the server:** build `apps/server/Dockerfile` on Render/Fly.io (or any Node 22 host) with `PORT`, `HOST=0.0.0.0`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`. Check `GET /healthz`.
 4. **Deploy the web app:** Vercel with root `apps/web` and build command `pnpm --filter @numera/web build`, output `dist`, plus the four `VITE_*` variables above (`VITE_WS_URL=wss://<server>/ws`).
 
 ## Repository layout
