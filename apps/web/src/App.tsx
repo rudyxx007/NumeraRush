@@ -1,3 +1,4 @@
+import { Analytics } from '@vercel/analytics/react';
 import { X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { ArenaView } from './components/ArenaView';
@@ -131,6 +132,7 @@ export default function App() {
         Skip to content
       </a>
       <InkField intensity={fieldIntensity} variant={fxVariant} />
+      <Analytics mode={import.meta.env.PROD ? 'production' : 'development'} />
       <div className="app-layer" id="main-content" tabIndex={-1}>
         <HeaderBar />
         {!room ? <LobbyView /> : showWaitingRoom ? <WaitingRoom /> : <ArenaView />}
