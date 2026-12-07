@@ -6,6 +6,7 @@ import { useGameStore } from '../store/game-store';
 export function RoundSummaryModal() {
   const summary = useGameStore((state) => state.roundSummary);
   const userId = useGameStore((state) => state.userId);
+  const room = useGameStore((state) => state.room);
   const dismiss = useGameStore((state) => state.dismissRoundSummary);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
@@ -15,6 +16,7 @@ export function RoundSummaryModal() {
 
   const isDraw = summary.winnerUserId === null;
   const isWinner = summary.winnerUserId !== null && summary.winnerUserId === userId;
+  const isFinalRound = room !== null && summary.roundNumber >= room.totalRounds;
   const scoreRows = Object.entries(summary.scores);
 
   return (
@@ -99,7 +101,9 @@ export function RoundSummaryModal() {
           </div>
 
           <p className="mono mt-4 text-center text-[10px] text-ink-soft">
-            next round starts automatically in five seconds
+            {isFinalRound
+              ? 'final match standings arriving in five seconds'
+              : 'next round starts automatically in five seconds'}
           </p>
         </div>
       </div>
