@@ -6,7 +6,15 @@
     "useIgnoreFile": false
   },
   "files": {
-    "ignore": ["dist", "node_modules", "coverage", "pnpm-lock.yaml", "**/*.sqlite"]
+    "ignore": [
+      "dist",
+      "node_modules",
+      "coverage",
+      "pnpm-lock.yaml",
+      "**/*.sqlite",
+      "playwright-report",
+      "test-results"
+    ]
   },
   "formatter": {
     "enabled": true,
