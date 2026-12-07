@@ -1,7 +1,7 @@
 import { useStatus } from '@powersync/react';
 import { ArrowLeft, Check, Pencil, Sparkles, Trophy } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { exitRoom } from '../lib/route';
 import { FX_VARIANTS, useFxStore } from '../store/fx-store';
 import { useGameStore } from '../store/game-store';
@@ -42,6 +42,14 @@ export function HeaderBar() {
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(playerName);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
 
   const commit = (): void => {
     setPlayerName(draft);
@@ -107,6 +115,7 @@ export function HeaderBar() {
               className="flex items-center gap-1 border border-ink bg-card px-1.5 py-1"
             >
               <input
+                ref={inputRef}
                 value={draft}
                 maxLength={24}
                 aria-label="Display name"
