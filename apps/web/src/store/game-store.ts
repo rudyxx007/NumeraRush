@@ -11,6 +11,7 @@ import {
   normalizeRoomCode,
 } from '@numera/shared';
 import { create } from 'zustand';
+import { WS_URL } from '../lib/server-health';
 import { ensureAccessToken } from '../lib/supabase';
 import {
   WsClient,
@@ -22,7 +23,6 @@ import { useFxStore } from './fx-store';
 
 const PLAYER_NAME_KEY = 'numera-rush:player-name';
 const DEFAULT_PLAYER_NAME = 'Player';
-const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? 'ws://localhost:4000/ws';
 
 let client: WsClient | null = null;
 
