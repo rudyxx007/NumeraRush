@@ -1,0 +1,74 @@
+name: Demo clip
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the clip to the v0.1.0-demo release'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
+  # Uncomment to regenerate on every push to main:
+  # push:
+  #   branches: [main]
+
+concurrency:
+  group: demo-clip
+  cancel-in-progress: true
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install chromium --with-deps
+
+      - name: Warm backend
+        run: curl -sS --max-time 120 https://numerarush.onrender.com/healthz || true
+
+      - name: Record demo clip
+        env:
+          DEMO_BASE_URL: https://numera-rush.vercel.app
+        run: pnpm exec playwright test --config=playwright.demo.config.ts
+
+      - name: Convert to MP4
+        run: |
+          VIDEO=$(find test-results -name 'video.webm' | head -1)
+          test -n "$VIDEO"
+          ffmpeg -y -i "$VIDEO" -t 12 \
+            -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p \
+            -vf "scale=1280:720" -an -movflags +faststart \
+            numera-rush-demo.mp4
+          ls -lh numera-rush-demo.mp4
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: numera-rush-demo
+          path: numera-rush-demo.mp4
+          retention-days: 30
+
+      - name: Publish to release (optional)
+        if: ${{ inputs.publish_release == true && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v0.1.0-demo >/dev/null 2>&1 || \
+            gh release create v0.1.0-demo --title "NumeraRush demo clip" --notes "Auto-generated demo clip."
+          gh release upload v0.1.0-demo numera-rush-demo.mp4 --clobber

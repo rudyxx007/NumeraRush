@@ -15,25 +15,25 @@ NumeraRush runs on two deliberately separate paths:
 
 ```mermaid
 flowchart LR
-  subgraph Browser
+  subgraph Browser["Browser (local-first)"]
     UI[React + Zustand UI]
     WS[WebSocket client]
-    SQLite[(WASM SQLite\nPowerSync replica)]
+    Replica[(WASM SQLite\nPowerSync replica)]
     UI -->|moves / undo / ready| WS
-    SQLite -->|useQuery| UI
+    Replica -->|useQuery| UI
   end
 
   subgraph Server["apps/server (authoritative)"]
     Fastify[Fastify + /ws]
     Rooms[Room manager\nsync race guards]
-    Engine[BigInt rule engine\npuzzle generator + Elo]
+    Engine[BigInt rule engine\npuzzle gen + Elo]
     Fastify --> Rooms --> Engine
   end
 
   WS <-->|JSON protocol| Fastify
   Rooms -->|service role writes| PG[(Supabase Postgres\nlive_progress · match_results · player_stats)]
   PG -->|logical replication| PS[PowerSync Cloud\nEdition 3 streams]
-  PS -->|JWT auth + sync| SQLite
+  PS -->|JWT auth + sync| Replica
 ```
 
 ## Engineering decisions & trade-offs
