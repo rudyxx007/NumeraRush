@@ -197,7 +197,10 @@ live_verification:
     url: https://numera-rush.vercel.app
     security_headers: pass # nosniff, X-Frame-Options DENY, referrer-policy, permissions-policy, HSTS
     asset_cache: pass # /assets/index-*.js -> public, max-age=31536000, immutable
-    open_graph: partial # og:type and og:title present; og:description is missing from the deployed HTML
+    open_graph: pass # og:title and og:description both present after the 08a6d33 deploy
+    socket_url: pass # headless Chromium opened wss://numerarush.onrender.com/ws after 08a6d33
+    auth: fail # no sb-*-auth-token in storage; the build sends dev:<id> and the server answers UNAUTHORIZED
+    powersync: fail # PSYNC_S2101 401, a consequence of the dev token not being a JWT
   supabase:
     schema: reported-done # owner applied 001_init.sql; the connected Supabase account has no NumeraRush project to inspect
 
@@ -208,14 +211,14 @@ decisions:
     mitigation: The app now shows a warm-up table with a practice merge while the server wakes.
 
 pending_user_actions:
-  - id: redeploy-web
-    title: Redeploy the web app so the new HTML and bundle ship
-    why: The deployed page still serves an older bundle, so og:description and the cold-start table are not live yet.
+  - id: web-supabase-env
+    title: Give the Vercel build its Supabase public keys
+    why: The deployed page stores only numera-rush:dev-user-id and sends a dev: token; the Render server has Supabase configured and rejects it with UNAUTHORIZED, so no duel can start. PowerSync answers 401 for the same reason.
     steps:
-      - Open the Vercel project behind https://numera-rush.vercel.app (it is not in the connected Freebuff Vercel account).
-      - Trigger a production deploy from the current main branch.
-      - Re-check curl -sI https://numera-rush.vercel.app/ for the security headers.
-      - Confirm the served HTML now contains og:description.
+      - In the Vercel project behind https://numera-rush.vercel.app, add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Production.
+      - Redeploy so both values are baked into the bundle.
+      - Reload the site and confirm localStorage now holds sb-<ref>-auth-token, then start a bot duel.
+      - Re-check the leaderboard; if PowerSync still returns 401, align its instance with the Supabase JWKS.
   - id: showcase
     title: Replace the README demo placeholder
     steps:
