@@ -43,3 +43,12 @@ numerarush-codebase.txt
 # Local runtime data and deploy metadata
 data/
 .vercel/
+
+# Local audit scratch files
+numerarush-full-audit.txt
+codebase-for-gemini.txt
+PRODUCTION_PLAN.md
+
+# Playwright artifacts
+playwright-report/
+test-results/
