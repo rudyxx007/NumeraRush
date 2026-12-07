@@ -71,7 +71,16 @@ export async function ensureAnonSession(): Promise<Session | null> {
   if (error) {
     console.error('[supabase] getSession failed', error.message);
   }
-  if (data.session) return data.session;
+  if (data.session) {
+    // A token that expires mid-handshake would drop the socket right after
+    // auth; refresh it while it still has a minute of life left.
+    const expiresAtMs = (data.session.expires_at ?? 0) * 1000;
+    if (expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed.session) return refreshed.session;
+    }
+    return data.session;
+  }
 
   const { data: anonymous, error: signInError } = await supabase.auth.signInAnonymously();
   if (signInError || !anonymous.session) {
