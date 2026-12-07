@@ -1,0 +1,218 @@
+# NumeraRush — production hardening checklist
+# Source plan: numerarush_implementation_plan.md
+# Updated: 2026-12-07
+#
+# status values: done | pending-user | blocked
+# verification gates run locally on Windows (Git Bash), Node 24, pnpm 9.15.9.
+
+meta:
+  plan: numerarush_implementation_plan.md
+  branch: main
+  gate: "pnpm check && pnpm typecheck && pnpm test && pnpm build && pnpm test:e2e"
+
+verification:
+  pnpm_check: pass
+  pnpm_typecheck: pass
+  pnpm_test: pass # 39 tests: shared 8, server 31 (incl. 5 real-socket WS tests)
+  pnpm_build: pass
+  pnpm_test_e2e: pass # 3 Playwright smoke tests, chromium
+  notes:
+    - "This agent shell exports PORT=0; e2e must run with PORT=4000 so apps/server passes env validation."
+    - "Both local .env files point at live services, so the local e2e run overrode them to dev mode:"
+    - "SUPABASE_URL='' SUPABASE_SECRET_KEY='' VITE_SUPABASE_URL='' VITE_SUPABASE_ANON_KEY='' PORT=4000 pnpm test:e2e"
+    - "CI has no .env files, so `pnpm test:e2e` alone is the correct command there."
+    - "biome.json ignores playwright-report/ and test-results/ so generated artifacts never fail pnpm check."
+
+phases:
+  - id: 1
+    title: Critical server logic bugs
+    status: done
+    steps:
+      - id: "1.1"
+        task: joinRoom detaches the player from any previous room
+        status: done
+        file: apps/server/src/rooms/room-manager.ts
+      - id: "1.2"
+        task: Rage-quit forfeit resolves the match with Elo + match_results for both players
+        status: done
+        file: apps/server/src/rooms/room-manager.ts
+      - id: "1.3"
+        task: RECONNECT_ROOM verifies the token belongs to the authenticated userId
+        status: done
+        files:
+          - apps/server/src/rooms/room-manager.ts
+          - apps/server/src/ws/ws-handler.ts
+      - id: "1.4"
+        task: 3 new unit tests + updated 30s-grace forfeit test
+        status: done
+        file: apps/server/src/rooms/room-manager.test.ts
+
+  - id: 2
+    title: Atomic, ordered, re-runnable database writes
+    status: done
+    steps:
+      - id: "2.1"
+        task: Per-room live_progress write queue (progressQueue + enqueueProgress)
+        status: done
+        files:
+          - apps/server/src/rooms/types.ts
+          - apps/server/src/rooms/room-manager.ts
+      - id: "2.2"
+        task: Idempotent policies, explicit grants, atomic record_match_elo_tx()
+        status: done
+        file: infra/supabase/001_init.sql
+      - id: "2.3"
+        task: SupabaseRepo calls the RPC first and falls back to the JS upsert path
+        status: done
+        file: apps/server/src/db/supabase-repo.ts
+
+  - id: 3
+    title: Server security, proxy awareness, observability
+    status: done
+    steps:
+      - id: "3.1"
+        task: trustProxy, GET / and enriched GET /healthz
+        status: done
+        file: apps/server/src/index.ts
+      - id: "3.2"
+        task: 10s auth timeout + 20 connections/ip cap + activeConnections metric
+        status: done
+        file: apps/server/src/ws/ws-handler.ts
+
+  - id: 4
+    title: Frontend UX, auth and accessibility bugs
+    status: done
+    steps:
+      - id: "4.1"
+        task: CardBoard ignores Ctrl/Cmd/Alt chords and does not fire behind modals/drawer
+        status: done
+        file: apps/web/src/components/CardBoard.tsx
+      - id: "4.2"
+        task: Standings highlight matches on userId, not player name
+        status: done
+        file: apps/web/src/components/LeaderboardDrawer.tsx
+      - id: "4.3"
+        task: Final-round modal no longer promises another round
+        status: done
+        file: apps/web/src/components/RoundSummaryModal.tsx
+      - id: "4.4"
+        task: Rename input auto-focuses and selects when opened
+        status: done
+        file: apps/web/src/components/HeaderBar.tsx
+      - id: "4.5"
+        task: Supabase session refreshed when it expires within 60s
+        status: done
+        file: apps/web/src/lib/supabase.ts
+      - id: "4.6"
+        task: Mid-match reconnecting banner in the arena
+        status: done
+        file: apps/web/src/components/ArenaView.tsx
+
+  - id: 5
+    title: Crash protection, HTTP headers, social previews
+    status: done
+    steps:
+      - id: "5.1"
+        task: ErrorBoundary component wired around App
+        status: done
+        files:
+          - apps/web/src/components/ErrorBoundary.tsx
+          - apps/web/src/main.tsx
+      - id: "5.2"
+        task: vercel.json security headers + immutable asset caching + SPA rewrite
+        status: done
+        file: apps/web/vercel.json
+      - id: "5.3"
+        task: Open Graph + Twitter meta tags
+        status: done
+        file: apps/web/index.html
+
+  - id: 6
+    title: WebSocket integration tests and Docker CI
+    status: done
+    steps:
+      - id: "6.1"
+        task: 5 real-socket Fastify tests (pong, pre-auth rejection, auth+room, rate limit, auth timeout)
+        status: done
+        files:
+          - apps/server/src/ws/ws-handler.test.ts
+          - apps/server/package.json # added ws devDependency
+      - id: "6.2"
+        task: docker job in CI that builds apps/server/Dockerfile
+        status: done
+        file: .github/workflows/ci.yml
+
+  - id: 7
+    title: Playwright browser smoke tests
+    status: done
+    steps:
+      - id: "7.1"
+        task: "@playwright/test installed at the workspace root, chromium downloaded"
+        status: done
+        files:
+          - package.json
+          - pnpm-lock.yaml
+      - id: "7.2"
+        task: playwright.config.ts + e2e/smoke.spec.ts + test:e2e script + CI e2e job
+        status: done
+        files:
+          - playwright.config.ts
+          - e2e/smoke.spec.ts
+          - package.json
+          - .github/workflows/ci.yml
+
+  - id: 8
+    title: Production hygiene and showcase
+    status: done
+    steps:
+      - id: "8.1"
+        task: .gitignore covers audit dumps and Playwright artifacts
+        status: done
+        file: .gitignore
+      - id: "8.2"
+        task: README secret-key wording matches SUPABASE_SECRET_KEY
+        status: done
+        file: README.md
+      - id: "8.3"
+        task: local commit created with the repository owner identity (no co-author trailers)
+        status: done
+      - id: "8.3b"
+        task: push to origin/main
+        status: pending-user # requires the owner's GitHub credentials and publish authorization
+
+pending_user_actions:
+  - id: supabase-sql
+    title: Apply the updated Supabase schema
+    why: infra/supabase/001_init.sql now creates record_match_elo_tx and idempotent policies/grants
+    steps:
+      - Open the Supabase dashboard for the production project.
+      - Go to SQL Editor -> New query.
+      - Paste the entire contents of infra/supabase/001_init.sql and run it once.
+      - Confirm no errors; re-running it should also succeed (idempotent).
+      - Confirm the function exists and is service-role only.
+  - id: render-healthz
+    title: Verify the deployed server reports the new metrics
+    steps:
+      - Deploy the updated server to Render.
+      - curl https://<your-render-service>.onrender.com/healthz
+      - Expect status, activeRooms, activeConnections, uptimeSec and memoryMb in the JSON.
+      - curl https://<your-render-service>.onrender.com/ returns service/status/health.
+  - id: uptime-monitor
+    title: Add a free uptime monitor for job-search weeks
+    steps:
+      - Create an UptimeRobot (or Better Stack) HTTP monitor.
+      - Target https://<your-render-service>.onrender.com/healthz every 10 minutes.
+      - Alert to your email; note that pinging also keeps the Render free instance warm.
+  - id: showcase
+    title: Replace the README demo placeholder
+    steps:
+      - Record a 10-15s gameplay clip (lobby -> bot duel -> merge -> standings).
+      - Upload it (GitHub attachment, Vercel-hosted mp4, or a GIF).
+      - Replace the line "> Demo link and screen recording are added after..." in README.md
+        with the live Vercel URL and the recording.
+  - id: push
+    title: Push the commit
+    steps:
+      - Review the local commit (git show --stat HEAD).
+      - git push origin main
+      - Then confirm the new CI jobs (docker, e2e) go green on GitHub Actions.
