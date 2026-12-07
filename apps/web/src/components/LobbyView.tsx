@@ -202,7 +202,7 @@ export function LobbyView() {
                   {online
                     ? 'authoritative server online'
                     : coldStart
-                      ? 'Waking up the game server (free tier takes ~30s on cold start)...'
+                      ? 'Waking up the game server (free instance takes about a minute)...'
                       : 'connecting to the game server'}
                 </p>
               </div>

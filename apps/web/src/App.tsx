@@ -9,27 +9,12 @@ import { LobbyView } from './components/LobbyView';
 import { MatchOverModal } from './components/MatchOverModal';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
 import { WaitingRoom } from './components/WaitingRoom';
+import { WarmupRoom } from './components/WarmupRoom';
+import { useServerWake } from './hooks/useServerWake';
 import { readDevScene, seedDevScene } from './lib/dev-seed';
 import { markLobbyView, pushRoomView, replaceLobbyView, roomCodeFromUrl } from './lib/route';
 import { useFxStore } from './store/fx-store';
 import { useGameStore } from './store/game-store';
-
-const WS_URL = (import.meta.env.VITE_WS_URL as string | undefined) ?? 'ws://localhost:4000/ws';
-
-function healthzUrl(wsUrl: string): string {
-  return wsUrl.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/ws\/?$/, '/healthz');
-}
-
-/** Best-effort wake-up so Render leaves its cold start before the socket retries. */
-function wakeServer(): void {
-  try {
-    void fetch(healthzUrl(WS_URL)).catch(() => {
-      // The WebSocket retry loop is the fallback; a failed ping changes nothing.
-    });
-  } catch {
-    // Malformed URL: ignore silently.
-  }
-}
 
 function ErrorToast() {
   const error = useGameStore((state) => state.error);
@@ -72,6 +57,7 @@ export default function App() {
   const fxVariant = useFxStore((state) => state.variant);
 
   const devScene = readDevScene();
+  const wake = useServerWake(devScene === null);
   const roomCode = room?.roomCode ?? null;
   const previousRoomCode = useRef<string | null>(null);
 
@@ -80,7 +66,6 @@ export default function App() {
       seedDevScene(devScene);
       return;
     }
-    wakeServer();
     connect();
   }, [connect, devScene]);
 
@@ -133,7 +118,7 @@ export default function App() {
       </a>
       <InkField intensity={fieldIntensity} variant={fxVariant} />
       <Analytics mode={import.meta.env.PROD ? 'production' : 'development'} />
-      <div className="app-layer" id="main-content" tabIndex={-1}>
+      <div className="app-layer" id="main-content" tabIndex={-1} inert={wake.show}>
         <HeaderBar />
         {!room ? <LobbyView /> : showWaitingRoom ? <WaitingRoom /> : <ArenaView />}
         {showLeaderboard ? <LeaderboardDrawer /> : null}
@@ -141,6 +126,9 @@ export default function App() {
         <MatchOverModal />
         <ErrorToast />
       </div>
+      {wake.show ? (
+        <WarmupRoom phase={wake.phase} elapsedSec={wake.elapsedSec} onSkip={wake.skip} />
+      ) : null}
     </>
   );
 }
