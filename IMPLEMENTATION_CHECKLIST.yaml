@@ -17,10 +17,8 @@ verification:
   pnpm_build: pass
   pnpm_test_e2e: pass # 3 Playwright smoke tests, chromium
   notes:
-    - "This agent shell exports PORT=0; e2e must run with PORT=4000 so apps/server passes env validation."
-    - "Both local .env files point at live services, so the local e2e run overrode them to dev mode:"
-    - "SUPABASE_URL='' SUPABASE_SECRET_KEY='' VITE_SUPABASE_URL='' VITE_SUPABASE_ANON_KEY='' PORT=4000 pnpm test:e2e"
-    - "CI has no .env files, so `pnpm test:e2e` alone is the correct command there."
+    - "playwright.config.ts sets webServer.env to PORT=4000 and blank Supabase variables, so a plain `pnpm test:e2e` runs in isolated dev mode even when the shell exports PORT=0 or the local .env files point at live services."
+    - "CI has no .env files, so the same plain command is correct there."
     - "biome.json ignores playwright-report/ and test-results/ so generated artifacts never fail pnpm check."
 
 phases:
@@ -174,11 +172,11 @@ phases:
         status: done
         file: README.md
       - id: "8.3"
-        task: local commit created with the repository owner identity (no co-author trailers)
+        task: history split into focused commits, each with a plain-English message and the owner identity (no co-author trailers)
         status: done
       - id: "8.3b"
         task: push to origin/main
-        status: pending-user # requires the owner's GitHub credentials and publish authorization
+        status: done # 17 commits pushed as 4b63123..3d371bd
 
 pending_user_actions:
   - id: supabase-sql
