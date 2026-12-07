@@ -11,7 +11,7 @@
 NumeraRush runs on two deliberately separate paths:
 
 - **Hot path (low latency):** browser ↔ WebSocket (`apps/server`) ↔ in-memory authoritative rule engine. Moves, timers, undo/reset, win detection, scoring, and Elo live only on the server. The browser can never declare a win.
-- **Read / sync path (local-first):** `apps/server` writes with the Supabase service role → Supabase Postgres (`live_progress`, `match_results`, `player_stats`) → PowerSync Edition 3 sync streams → embedded WASM SQLite (`@powersync/web`) in each browser. `LiveRacePanel` and `LeaderboardDrawer` read that local replica through `useQuery` from `@powersync/react`, so telemetry never polls REST.
+- **Read / sync path (local-first):** `apps/server` writes with the Supabase secret key (service role) → Supabase Postgres (`live_progress`, `match_results`, `player_stats`) → PowerSync Edition 3 sync streams → embedded WASM SQLite (`@powersync/web`) in each browser. `LiveRacePanel` and `LeaderboardDrawer` read that local replica through `useQuery` from `@powersync/react`, so telemetry never polls REST.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ flowchart LR
 - **Constructive generation, not guess-and-check.** Puzzles are built by merging a random deal down to a single integer inside the difficulty's target window, rejecting oversized intermediates and division by zero. That guarantees 100% solvability (including 7-card `scott_wu`) and produces the verified solution trace used by both the bot runner and the round summary. Deterministic per-tier fallbacks mean generation can never throw.
 - **Unique card IDs plus a synchronous round guard.** Cards are addressed by `c_0…`/`m_1…` IDs, so duplicate values cannot confuse a merge. `RoundState.resolved` is checked before any `await`; a simultaneous second winning move receives `STALE_ROUND` instead of double-awarding the round.
 - **Server-side bots through the real pipeline.** Bots execute the same verified move plan through the same room manager, timers, Supabase writes, and Elo path as humans — including reversible detours and paced delays.
-- **Anonymous auth, read-only clients.** Supabase anonymous sign-ins issue the JWT used for both WebSocket auth and PowerSync client auth. Clients only hold the anon key and have SELECT-only RLS policies; the service-role key never leaves the server.
+- **Anonymous auth, read-only clients.** Supabase anonymous sign-ins issue the JWT used for both WebSocket auth and PowerSync client auth. Clients only hold the anon key and have SELECT-only RLS policies; the secret key (service role) never leaves the server.
 
 ## Quickstart
 
