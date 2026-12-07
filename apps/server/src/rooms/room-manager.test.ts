@@ -378,8 +378,93 @@ describe('RoomManager', () => {
 
     const matchOver = guestSocket.last('MATCH_OVER');
     expect(matchOver?.winnerUserId).toBe('u2');
-    expect(repo.results).toHaveLength(1);
-    expect(repo.results[0]?.user_id).toBe('u2');
+    expect(repo.results).toHaveLength(2);
+    expect(repo.results.find((row) => row.user_id === 'u2')?.match_winner).toBe(true);
+    expect(repo.results.find((row) => row.user_id === 'u1')?.match_winner).toBe(false);
+    expect(repo.eloCalls).toBe(1);
+  });
+
+  it('awards Elo and records both match_results rows when a PvP player forfeits mid-round', async () => {
+    const repo = new MockRepo();
+    const manager = makeManager(repo);
+    const hostSocket = new FakeSocket();
+    const guestSocket = new FakeSocket();
+
+    manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: hostSocket },
+      { difficulty: 'easy', totalRounds: 3, mode: 'pvp' },
+    );
+    manager.joinRoom('ABC123', { userId: 'u2', playerName: 'Guest', socket: guestSocket });
+    manager.setReady('u1', true);
+    manager.setReady('u2', true);
+
+    manager.leaveRoom('u1');
+    await vi.advanceTimersByTimeAsync(0);
+    await flushMicrotasks();
+
+    expect(repo.eloCalls).toBe(1);
+    expect(repo.results).toHaveLength(2);
+    expect(repo.results.find((row) => row.user_id === 'u2')?.match_winner).toBe(true);
+    expect(repo.results.find((row) => row.user_id === 'u1')?.match_winner).toBe(false);
+
+    const matchOver = guestSocket.last('MATCH_OVER');
+    expect(matchOver?.winnerUserId).toBe('u2');
+    expect(manager.getRoom('ABC123')?.players.has('u1')).toBe(false);
+  });
+
+  it('detaches a player from their previous room when joining another room', () => {
+    const repo = new MockRepo();
+    const roomCodes = ['rooma1', 'roomb2'];
+    const manager = new RoomManager({
+      repo,
+      puzzleFactory: makePuzzle,
+      random: () => 0.5,
+      roomCodeFactory: () => roomCodes.shift() ?? 'spare1',
+    });
+
+    manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: new FakeSocket() },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+    manager.createRoom(
+      { userId: 'u2', playerName: 'Other', socket: new FakeSocket() },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+
+    const joined = manager.joinRoom('roomb2', {
+      userId: 'u1',
+      playerName: 'Host',
+      socket: new FakeSocket(),
+    });
+
+    expect(joined?.code).toBe('ROOMB2');
+    expect(manager.getRoom('ROOMA1')).toBeUndefined();
+    expect(manager.getRoom('ROOMB2')?.players.has('u1')).toBe(true);
+  });
+
+  it('rejects reconnect if authenticatedUserId does not match the token owner', () => {
+    const repo = new MockRepo();
+    const manager = makeManager(repo);
+    const hostSocket = new FakeSocket();
+    const guestSocket = new FakeSocket();
+
+    manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: hostSocket },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+    manager.joinRoom('ABC123', { userId: 'u2', playerName: 'Guest', socket: guestSocket });
+
+    const hostToken = hostSocket.last('ROOM_STATE')?.reconnectToken ?? '';
+    const thiefSocket = new FakeSocket();
+
+    expect(manager.reconnect('abc123', hostToken, thiefSocket, 'u2')).toBeNull();
+    expect(thiefSocket.last('ERROR')?.code).toBe('UNAUTHORIZED');
+
+    const restoredSocket = new FakeSocket();
+    expect(manager.reconnect('abc123', hostToken, restoredSocket, 'u1')).toEqual({
+      userId: 'u1',
+      roomCode: 'ABC123',
+    });
   });
 
   it('runs a bot match end-to-end and the idle human loses', async () => {

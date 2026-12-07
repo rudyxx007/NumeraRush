@@ -181,6 +181,10 @@ export class RoomManager {
       return null;
     }
 
+    // A player may only hold a seat in one room: joining another room releases
+    // the previous seat (including any live-progress row it owned).
+    this.detachExisting(identity.userId);
+
     const player = this.createHumanPlayer(identity, false);
     room.players.set(player.userId, player);
     this.touch(room);
@@ -194,6 +198,7 @@ export class RoomManager {
     roomCode: string,
     reconnectToken: string,
     socket: SocketSink,
+    authenticatedUserId?: string,
   ): { userId: string; roomCode: string } | null {
     const room = this.rooms.get(normalizeRoomCode(roomCode));
     if (!room) {
@@ -203,7 +208,11 @@ export class RoomManager {
 
     let player: PlayerRuntime | undefined;
     for (const candidate of room.players.values()) {
-      if (!candidate.isBot && candidate.reconnectToken === reconnectToken) {
+      if (
+        !candidate.isBot &&
+        candidate.reconnectToken === reconnectToken &&
+        (authenticatedUserId === undefined || candidate.userId === authenticatedUserId)
+      ) {
         player = candidate;
         break;
       }
@@ -358,21 +367,29 @@ export class RoomManager {
       clearTimeout(player.graceTimer);
       player.graceTimer = null;
     }
-    room.players.delete(userId);
-    this.touch(room);
 
-    if (this.humanCount(room) === 0) {
-      this.destroyRoom(room.code);
-      return;
-    }
-
+    // A mid-match departure is a forfeit, not an escape hatch: keep the player
+    // in the roster until finalizeMatch has rated both participants, then drop
+    // the seat. Deleting first would silently skip Elo and match_results.
     if (room.phase === 'playing' || room.phase === 'round_over') {
+      player.connected = false;
+      player.socket = null;
+      this.touch(room);
+
       const round = room.round;
       if (round) {
         round.resolved = true;
         this.clearRoundTimers(round);
       }
-      void this.finalizeMatch(room.code);
+      void this.finalizeMatch(room.code, userId);
+      return;
+    }
+
+    room.players.delete(userId);
+    this.touch(room);
+
+    if (this.humanCount(room) === 0) {
+      this.destroyRoom(room.code);
       return;
     }
 
@@ -734,7 +751,7 @@ export class RoomManager {
     }, INTER_ROUND_PAUSE_MS);
   }
 
-  private async finalizeMatch(roomCode: string): Promise<void> {
+  private async finalizeMatch(roomCode: string, forfeitedUserId?: string): Promise<void> {
     const room = this.rooms.get(roomCode);
     if (!room || room.phase === 'match_over') return;
 
@@ -759,10 +776,19 @@ export class RoomManager {
       (left, right) => right.score - left.score || right.roundsWon - left.roundsWon,
     );
 
-    const bestScore = standingsBase.reduce((best, standing) => Math.max(best, standing.score), 0);
-    const leaders = standingsBase.filter((standing) => standing.score === bestScore);
-    const winner = leaders.length === 1 ? leaders[0] : undefined;
-    const winnerUserId = winner ? winner.userId : null;
+    let winnerUserId: string | null;
+    if (forfeitedUserId !== undefined) {
+      // The player who walked away always loses, even at 0-0 with the higher score.
+      const remaining = [...room.players.values()].find(
+        (candidate) => candidate.userId !== forfeitedUserId,
+      );
+      winnerUserId = remaining ? remaining.userId : null;
+    } else {
+      const bestScore = standingsBase.reduce((best, standing) => Math.max(best, standing.score), 0);
+      const leaders = standingsBase.filter((standing) => standing.score === bestScore);
+      const winner = leaders.length === 1 ? leaders[0] : undefined;
+      winnerUserId = winner ? winner.userId : null;
+    }
     const matchId = this.matchIdFactory();
 
     let eloMap: Record<string, { eloBefore: number; eloAfter: number }> = {};
@@ -819,6 +845,16 @@ export class RoomManager {
       } catch (error) {
         console.error('[rooms] insertMatchResults failed', error);
       }
+    }
+
+    // Elo and results are recorded for the forfeiter first; only now is the
+    // seat released so the room can be collected if nobody is left.
+    if (forfeitedUserId !== undefined) {
+      room.players.delete(forfeitedUserId);
+    }
+    if (this.humanCount(room) === 0) {
+      this.destroyRoom(room.code);
+      return;
     }
 
     this.scheduleLiveProgressCleanup(room);
