@@ -43,7 +43,7 @@ flowchart LR
 - **Constructive generation, not guess-and-check.** Puzzles are built by merging a random deal down to a single integer inside the difficulty's target window, rejecting oversized intermediates and division by zero. That guarantees 100% solvability (including 7-card `scott_wu`) and produces the verified solution trace used by both the bot runner and the round summary. Deterministic per-tier fallbacks mean generation can never throw.
 - **Unique card IDs plus a synchronous round guard.** Cards are addressed by `c_0…`/`m_1…` IDs, so duplicate values cannot confuse a merge. `RoundState.resolved` is checked before any `await`; a simultaneous second winning move receives `STALE_ROUND` instead of double-awarding the round.
 - **Server-side bots through the real pipeline.** Bots execute the same verified move plan through the same room manager, timers, Supabase writes, and Elo path as humans — including reversible detours and paced delays.
-- **Anonymous auth, read-only clients.** Supabase anonymous sign-ins issue the JWT used for both WebSocket auth and PowerSync client auth. Clients only hold the anon key and have SELECT-only RLS policies; the secret key (service role) never leaves the server.
+- **Anonymous auth, read-only clients.** Supabase anonymous sign-ins issue the JWT used for both WebSocket auth and PowerSync client auth. Clients only hold the publishable key and have SELECT-only RLS policies; the secret key (service role) never leaves the server.
 
 ## Quickstart
 
@@ -75,7 +75,7 @@ Web (`apps/web/.env`):
 | --- | --- |
 | `VITE_WS_URL` | `ws://localhost:4000/ws` locally |
 | `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Public anon key (or `VITE_SUPABASE_PUBLISHABLE_KEY`) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Public publishable key |
 | `VITE_POWERSYNC_URL` | PowerSync instance URL |
 
 Run both apps:
@@ -96,7 +96,7 @@ docker compose up --build
 
 ## Cloud setup
 
-1. **Supabase:** create a project, enable **Auth → Providers → Anonymous Sign-Ins**, then run `infra/supabase/001_init.sql` in the SQL editor. Copy the project URL, anon key, service-role key, and the direct Postgres URI.
+1. **Supabase:** create a project, enable **Auth → Providers → Anonymous Sign-Ins**, then run `infra/supabase/001_init.sql` in the SQL editor. Copy the project URL, publishable key, secret key, and the direct Postgres URI.
 2. **PowerSync:** create an instance against the Supabase direct URI, enable **Use Supabase Auth** under Client Auth, and deploy the sync streams in `infra/powersync/sync-config.yaml`.
 3. **Deploy the server:** build `apps/server/Dockerfile` on Render/Fly.io (or any Node 22 host) with `PORT`, `HOST=0.0.0.0`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`. Check `GET /healthz`.
 4. **Deploy the web app:** Vercel with root `apps/web` and build command `pnpm --filter @numera/web build`, output `dist`, plus the four `VITE_*` variables above (`VITE_WS_URL=wss://<server>/ws`).

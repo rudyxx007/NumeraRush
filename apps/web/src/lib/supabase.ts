@@ -1,9 +1,7 @@
 import { type Session, createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-// Supabase renamed the public key to "publishable"; accept either env name.
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY ??
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY) as string | undefined;
+const supabasePublishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined;
 
 function hasUsableSupabaseConfig(url: string | undefined, key: string | undefined): boolean {
   if (!url || !key) return false;
@@ -19,18 +17,20 @@ function hasUsableSupabaseConfig(url: string | undefined, key: string | undefine
   }
 }
 
-export const isSupabaseConfigured = hasUsableSupabaseConfig(supabaseUrl, supabaseAnonKey);
+export const isSupabaseConfigured = hasUsableSupabaseConfig(supabaseUrl, supabasePublishableKey);
 
 if (!isSupabaseConfigured) {
   console.warn(
-    '[supabase] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are missing. ' +
+    '[supabase] VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY are missing. ' +
       'Anonymous sign-in, realtime sync, and matchmaking authentication are disabled.',
   );
 }
 
 export const supabase = createClient(
   isSupabaseConfigured && supabaseUrl ? supabaseUrl : 'http://127.0.0.1:54321',
-  isSupabaseConfigured && supabaseAnonKey ? supabaseAnonKey : 'public-anon-key',
+  isSupabaseConfigured && supabasePublishableKey
+    ? supabasePublishableKey
+    : 'public-publishable-key',
   {
     auth: {
       persistSession: true,

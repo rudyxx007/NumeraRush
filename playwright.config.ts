@@ -21,7 +21,7 @@ export default defineConfig({
       SUPABASE_URL: '',
       SUPABASE_SECRET_KEY: '',
       VITE_SUPABASE_URL: '',
-      VITE_SUPABASE_ANON_KEY: '',
+      VITE_SUPABASE_PUBLISHABLE_KEY: '',
       VITE_POWERSYNC_URL: '',
     },
   },
