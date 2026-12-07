@@ -75,7 +75,7 @@ Web (`apps/web/.env`):
 | --- | --- |
 | `VITE_WS_URL` | `ws://localhost:4000/ws` locally |
 | `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Public anon key |
+| `VITE_SUPABASE_ANON_KEY` | Public anon key (or `VITE_SUPABASE_PUBLISHABLE_KEY`) |
 | `VITE_POWERSYNC_URL` | PowerSync instance URL |
 
 Run both apps:
