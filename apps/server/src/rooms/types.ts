@@ -50,4 +50,5 @@ export interface RoomRuntime {
   lastActivityAt: number;
   transitionTimer: ReturnType<typeof setTimeout> | null;
   cleanupTimer: ReturnType<typeof setTimeout> | null;
+  progressQueue: Promise<void>;
 }

@@ -137,6 +137,7 @@ export class RoomManager {
       lastActivityAt: timestamp,
       transitionTimer: null,
       cleanupTimer: null,
+      progressQueue: Promise.resolve(),
     };
     this.rooms.set(room.code, room);
 
@@ -827,10 +828,13 @@ export class RoomManager {
     if (room.cleanupTimer) {
       clearTimeout(room.cleanupTimer);
     }
+    const repo = this.repo;
     room.cleanupTimer = setTimeout(() => {
       room.cleanupTimer = null;
-      if (this.repo) {
-        void this.repo.deleteRoomLiveProgress(room.code);
+      if (repo) {
+        this.enqueueProgress(room, async () => {
+          await repo.deleteRoomLiveProgress(room.code);
+        });
       }
     }, LIVE_PROGRESS_CLEANUP_MS);
   }
@@ -847,8 +851,13 @@ export class RoomManager {
     if (!room) return;
     this.clearRoomTimers(room);
     this.rooms.delete(roomCode);
-    if (this.repo) {
-      void this.repo.deleteRoomLiveProgress(roomCode);
+    const repo = this.repo;
+    if (repo) {
+      // Queued behind any in-flight upserts so a deleted room can never be
+      // resurrected by a write that was already on the wire.
+      this.enqueueProgress(room, async () => {
+        await repo.deleteRoomLiveProgress(roomCode);
+      });
     }
   }
 
@@ -999,13 +1008,25 @@ export class RoomManager {
     socket.send(JSON.stringify({ type: 'ERROR', code, message } satisfies ServerMessage));
   }
 
+  /**
+   * Serialize every write for one room. Snapshot rows are built synchronously
+   * by callers, then chained per room so a slow upsert can never overwrite a
+   * newer one (or land after the room's delete).
+   */
+  private enqueueProgress(room: RoomRuntime, task: () => Promise<void>): void {
+    room.progressQueue = room.progressQueue.then(task).catch((error: unknown) => {
+      console.error('[rooms] progress persistence task failed', error);
+    });
+  }
+
   private persistProgress(room: RoomRuntime): void {
     const repo = this.repo;
     if (!repo) return;
 
     const updatedAt = new Date(this.now()).toISOString();
+    const rows: LiveProgressInsert[] = [];
     for (const player of room.players.values()) {
-      const row: LiveProgressInsert = {
+      rows.push({
         id: liveProgressId(room.code, player.userId),
         room_code: room.code,
         user_id: player.userId,
@@ -1018,10 +1039,11 @@ export class RoomManager {
         round_wins: player.roundWins,
         score: player.score,
         updated_at: updatedAt,
-      };
-      void repo.upsertLiveProgress(row).catch((error: unknown) => {
-        console.error('[rooms] upsertLiveProgress failed', error);
       });
     }
+
+    this.enqueueProgress(room, async () => {
+      await Promise.all(rows.map((row) => repo.upsertLiveProgress(row)));
+    });
   }
 }

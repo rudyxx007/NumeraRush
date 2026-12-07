@@ -148,6 +148,12 @@ function flushMicrotasks(): Promise<void> {
   return Promise.resolve().then(() => Promise.resolve());
 }
 
+/** Persistence is queued per room; drain the chain before asserting rows. */
+async function drainProgress(manager: RoomManager, roomCode = 'ABC123'): Promise<void> {
+  await manager.getRoom(roomCode)?.progressQueue;
+  await flushMicrotasks();
+}
+
 describe('RoomManager', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -205,12 +211,12 @@ describe('RoomManager', () => {
     expect(roundOver?.roundWins.u1).toBe(1);
     expect(guestSocket.last('ROUND_OVER')?.winnerUserId).toBe('u1');
 
-    await flushMicrotasks();
+    await drainProgress(manager);
     expect(repo.progress.get('ABC123:u1')?.score).toBe(2000);
     expect(repo.progress.get('ABC123:u1')?.moves_completed).toBe(3);
 
     await vi.advanceTimersByTimeAsync(5000);
-    await flushMicrotasks();
+    await drainProgress(manager);
 
     const matchOver = hostSocket.last('MATCH_OVER');
     expect(matchOver).toBeDefined();
@@ -228,6 +234,7 @@ describe('RoomManager', () => {
     expect(repo.progress.get('ABC123:u1')?.phase).toBe('match_over');
 
     await vi.advanceTimersByTimeAsync(60_000);
+    await drainProgress(manager);
     expect(repo.deletedRooms).toContain('ABC123');
   });
 
@@ -518,11 +525,11 @@ describe('RoomManager', () => {
     const state = hostSocket.last('ROOM_STATE');
     expect(state?.players.find((player) => player.userId === 'u1')?.playerName).toBe('Renamed');
 
-    await flushMicrotasks();
+    await drainProgress(manager);
     expect(repo.progress.get('ABC123:u1')?.player_name).toBe('Renamed');
 
     manager.updatePlayerName('missing-user', 'Ghost');
-    await flushMicrotasks();
+    await drainProgress(manager);
     expect(repo.progress.get('ABC123:u1')?.player_name).toBe('Renamed');
   });
 });
