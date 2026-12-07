@@ -10,6 +10,9 @@ const startedAtMs = Date.now();
 
 const app = Fastify({
   logger: { level: env.NODE_ENV === 'production' ? 'info' : 'warn' },
+  // Render terminates TLS in front of us; without this every request looks
+  // like it came from the proxy's address and per-IP limits misfire.
+  trustProxy: env.NODE_ENV === 'production',
 });
 
 const repo = new SupabaseRepo({
@@ -30,13 +33,21 @@ await app.register(cors, {
 });
 await app.register(websocket, { options: { maxPayload: 16 * 1024 } });
 
+app.get('/', async () => ({
+  service: 'numerarush-server',
+  status: 'ok',
+  health: '/healthz',
+}));
+
 app.get('/healthz', async () => ({
   status: 'ok',
   activeRooms: rooms.activeRoomCount,
+  activeConnections: wsMetrics.activeConnections,
   uptimeSec: Math.round((Date.now() - startedAtMs) / 1000),
+  memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
 }));
 
-registerWsHandler(app, { repo, rooms, allowedOrigins });
+const wsMetrics = registerWsHandler(app, { repo, rooms, allowedOrigins });
 
 const idleSweeper = setInterval(() => {
   rooms.sweepIdleRooms();

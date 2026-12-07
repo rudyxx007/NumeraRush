@@ -8,6 +8,8 @@ import type { SocketSink } from '../rooms/types';
 const RATE_LIMIT_MAX_MESSAGES = 30;
 const RATE_LIMIT_WINDOW_MS = 1000;
 const RATE_LIMIT_MAX_STRIKES = 3;
+const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
+const DEFAULT_MAX_CONNECTIONS_PER_IP = 20;
 
 interface ConnectionState {
   userId: string | null;
@@ -19,6 +21,12 @@ export interface WsHandlerDeps {
   repo: ISupabaseRepo;
   rooms: RoomManager;
   allowedOrigins: string[];
+  authTimeoutMs?: number;
+  maxConnectionsPerIp?: number;
+}
+
+export interface WsMetrics {
+  readonly activeConnections: number;
 }
 
 /**
@@ -26,7 +34,12 @@ export interface WsHandlerDeps {
  * resolves before any queued gameplay message is processed, and gameplay
  * messages are rejected until AUTH succeeds.
  */
-export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): void {
+export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): WsMetrics {
+  const authTimeoutMs = deps.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
+  const maxConnectionsPerIp = deps.maxConnectionsPerIp ?? DEFAULT_MAX_CONNECTIONS_PER_IP;
+  const connectionsByIp = new Map<string, number>();
+  let totalConnections = 0;
+
   app.get('/ws', { websocket: true }, (socket, request) => {
     const origin = request.headers.origin;
     if (
@@ -39,7 +52,21 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
       return;
     }
 
+    // Idle sockets are cheap for a client to open and expensive for us to hold;
+    // cap them per address before paying for any per-connection state.
+    const clientIp = request.ip || 'unknown';
+    if ((connectionsByIp.get(clientIp) ?? 0) >= maxConnectionsPerIp) {
+      socket.close(1008, 'Too many connections');
+      return;
+    }
+    connectionsByIp.set(clientIp, (connectionsByIp.get(clientIp) ?? 0) + 1);
+    totalConnections += 1;
+
     const state: ConnectionState = { userId: null, playerName: '', roomCode: null };
+
+    const authTimer = setTimeout(() => {
+      if (!state.userId) socket.close(1008, 'Authentication timeout');
+    }, authTimeoutMs);
 
     const sink: SocketSink = {
       send: (data: string) => {
@@ -101,6 +128,7 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
           fail('UNAUTHORIZED', 'Invalid or expired session token');
           return;
         }
+        clearTimeout(authTimer);
         state.userId = user.userId;
         state.playerName = message.playerName;
         send({ type: 'AUTH_OK', userId: user.userId, playerName: message.playerName });
@@ -137,7 +165,12 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
           break;
         }
         case 'RECONNECT_ROOM': {
-          const reconnected = deps.rooms.reconnect(message.roomCode, message.reconnectToken, sink);
+          const reconnected = deps.rooms.reconnect(
+            message.roomCode,
+            message.reconnectToken,
+            sink,
+            userId,
+          );
           if (reconnected) {
             state.userId = reconnected.userId;
             state.roomCode = reconnected.roomCode;
@@ -191,9 +224,24 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): vo
     });
 
     socket.on('close', () => {
+      clearTimeout(authTimer);
+      const remaining = (connectionsByIp.get(clientIp) ?? 1) - 1;
+      if (remaining <= 0) {
+        connectionsByIp.delete(clientIp);
+      } else {
+        connectionsByIp.set(clientIp, remaining);
+      }
+      totalConnections -= 1;
+
       if (state.userId) {
         deps.rooms.handleDisconnect(state.userId, sink);
       }
     });
   });
+
+  return {
+    get activeConnections(): number {
+      return totalConnections;
+    },
+  };
 }
