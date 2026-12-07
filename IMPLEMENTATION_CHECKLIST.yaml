@@ -177,30 +177,45 @@ phases:
       - id: "8.3b"
         task: push to origin/main
         status: done # 17 commits pushed as 4b63123..3d371bd
+      - id: "8.4"
+        task: cold-start overlay with a practice merge while a free Render instance wakes
+        status: done
+        files:
+          - apps/web/src/hooks/useServerWake.ts
+          - apps/web/src/components/WarmupRoom.tsx
+          - apps/web/src/lib/server-health.ts
+
+live_verification:
+  checked_at: 2026-12-07
+  api:
+    url: https://numerarush.onrender.com
+    root: pass # {"service":"numerarush-server","status":"ok","health":"/healthz"}
+    healthz: pass # status ok, activeRooms 0, activeConnections 0, uptimeSec 610, memoryMb 79 while idle
+    connections: pass # 0 while idle, 1 while a raw WebSocket was held open
+    cors: no access-control header for the web origin; the warm-up probe uses no-cors, so it still wakes the server
+  web:
+    url: https://numera-rush.vercel.app
+    security_headers: pass # nosniff, X-Frame-Options DENY, referrer-policy, permissions-policy, HSTS
+    asset_cache: pass # /assets/index-*.js -> public, max-age=31536000, immutable
+    open_graph: partial # og:type and og:title present; og:description is missing from the deployed HTML
+  supabase:
+    schema: reported-done # owner applied 001_init.sql; the connected Supabase account has no NumeraRush project to inspect
+
+decisions:
+  - id: no-uptime-monitor
+    choice: Skip the uptime pinger and accept cold starts
+    why: Render grants 750 free instance hours per workspace per month, shared by every free service. A ten minute pinger keeps one service awake for roughly 730 hours, which consumes the whole allowance; exhausting it suspends every free service until the next month.
+    mitigation: The app now shows a warm-up table with a practice merge while the server wakes.
 
 pending_user_actions:
-  - id: supabase-sql
-    title: Apply the updated Supabase schema
-    why: infra/supabase/001_init.sql now creates record_match_elo_tx and idempotent policies/grants
+  - id: redeploy-web
+    title: Redeploy the web app so the new HTML and bundle ship
+    why: The deployed page still serves an older bundle, so og:description and the cold-start table are not live yet.
     steps:
-      - Open the Supabase dashboard for the production project.
-      - Go to SQL Editor -> New query.
-      - Paste the entire contents of infra/supabase/001_init.sql and run it once.
-      - Confirm no errors; re-running it should also succeed (idempotent).
-      - Confirm the function exists and is service-role only.
-  - id: render-healthz
-    title: Verify the deployed server reports the new metrics
-    steps:
-      - Deploy the updated server to Render.
-      - curl https://<your-render-service>.onrender.com/healthz
-      - Expect status, activeRooms, activeConnections, uptimeSec and memoryMb in the JSON.
-      - curl https://<your-render-service>.onrender.com/ returns service/status/health.
-  - id: uptime-monitor
-    title: Add a free uptime monitor for job-search weeks
-    steps:
-      - Create an UptimeRobot (or Better Stack) HTTP monitor.
-      - Target https://<your-render-service>.onrender.com/healthz every 10 minutes.
-      - Alert to your email; note that pinging also keeps the Render free instance warm.
+      - Open the Vercel project behind https://numera-rush.vercel.app (it is not in the connected Freebuff Vercel account).
+      - Trigger a production deploy from the current main branch.
+      - Re-check curl -sI https://numera-rush.vercel.app/ for the security headers.
+      - Confirm the served HTML now contains og:description.
   - id: showcase
     title: Replace the README demo placeholder
     steps:
@@ -208,9 +223,3 @@ pending_user_actions:
       - Upload it (GitHub attachment, Vercel-hosted mp4, or a GIF).
       - Replace the line "> Demo link and screen recording are added after..." in README.md
         with the live Vercel URL and the recording.
-  - id: push
-    title: Push the commit
-    steps:
-      - Review the local commit (git show --stat HEAD).
-      - git push origin main
-      - Then confirm the new CI jobs (docker, e2e) go green on GitHub Actions.
