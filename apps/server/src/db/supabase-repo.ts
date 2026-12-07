@@ -200,6 +200,38 @@ export class SupabaseRepo implements ISupabaseRepo {
     }
 
     try {
+      // Single-statement path: row locks plus read-modify-write inside one
+      // transaction, so concurrent match completions cannot clobber counters.
+      const { data: rpcData, error: rpcError } = await (this.client as SupabaseClient).rpc(
+        'record_match_elo_tx',
+        {
+          p_winner_user_id: params.winnerUserId,
+          p_participants: params.participants,
+        },
+      );
+
+      if (!rpcError && Array.isArray(rpcData)) {
+        const snapshots: Record<string, EloSnapshot> = {};
+        for (const row of rpcData as Array<{
+          user_id: string;
+          elo_before: number | null;
+          elo_after: number | null;
+        }>) {
+          snapshots[row.user_id] = {
+            eloBefore: row.elo_before ?? STARTING_ELO,
+            eloAfter: row.elo_after ?? STARTING_ELO,
+          };
+        }
+        return snapshots;
+      }
+
+      if (rpcError) {
+        console.warn(
+          '[supabase] record_match_elo_tx failed, falling back to non-atomic upsert',
+          rpcError.message,
+        );
+      }
+
       const ids = params.participants.map((participant) => participant.userId);
       const { data, error } = await (this.client as SupabaseClient)
         .from('player_stats')
