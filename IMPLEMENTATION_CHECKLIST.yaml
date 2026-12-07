@@ -191,7 +191,8 @@ live_verification:
     url: https://numerarush.onrender.com
     root: pass # {"service":"numerarush-server","status":"ok","health":"/healthz"}
     healthz: pass # status ok, activeRooms 0, activeConnections 0, uptimeSec 610, memoryMb 79 while idle
-    connections: pass # 0 while idle, 1 while a raw WebSocket was held open
+    connections: pass # 0 idle, 1 with a browser connected, 0 after it closed
+    latency: pass # healthz answered in under a second once warm
     cors: no access-control header for the web origin; the warm-up probe uses no-cors, so it still wakes the server
   web:
     url: https://numera-rush.vercel.app
@@ -199,26 +200,23 @@ live_verification:
     asset_cache: pass # /assets/index-*.js -> public, max-age=31536000, immutable
     open_graph: pass # og:title and og:description both present after the 08a6d33 deploy
     socket_url: pass # headless Chromium opened wss://numerarush.onrender.com/ws after 08a6d33
-    auth: fail # no sb-*-auth-token in storage; the build sends dev:<id> and the server answers UNAUTHORIZED
-    powersync: fail # PSYNC_S2101 401, a consequence of the dev token not being a JWT
+    auth: pass # sb-<ref>-auth-token holds a 3-part JWT (Vercel stores it as VITE_SUPABASE_PUBLISHABLE_KEY)
+    duel: pass # headless Chromium enabled Start bot duel, opened the board, no console errors
+    powersync: pass # header reported "sqlite synced"
+  render_inventory:
+    projects: 1 # "My project"
+    services: 1 # NumeraRush, free web service, Singapore
   supabase:
     schema: reported-done # owner applied 001_init.sql; the connected Supabase account has no NumeraRush project to inspect
 
 decisions:
-  - id: no-uptime-monitor
-    choice: Skip the uptime pinger and accept cold starts
-    why: Render grants 750 free instance hours per workspace per month, shared by every free service. A ten minute pinger keeps one service awake for roughly 730 hours, which consumes the whole allowance; exhausting it suspends every free service until the next month.
-    mitigation: The app now shows a warm-up table with a practice merge while the server wakes.
+  - id: keep-warm
+    choice: Keep the single free Render instance warm from GitHub Actions
+    why: The workspace holds one project and one free web service, so an always-on month costs at most 744 instance hours against the 750-hour allowance. That leaves about six hours of headroom; a second always-on free service would not fit, and exhausting the pool suspends every free service until the next month.
+    caveat: Scheduled GitHub runs can be delayed; a missed ping only costs one cold start, which the warm-up table covers.
+    workflow: .github/workflows/keep-warm.yml # every five minutes; a manual dispatch succeeded
 
 pending_user_actions:
-  - id: web-supabase-env
-    title: Give the Vercel build its Supabase public keys
-    why: The deployed page stores only numera-rush:dev-user-id and sends a dev: token; the Render server has Supabase configured and rejects it with UNAUTHORIZED, so no duel can start. PowerSync answers 401 for the same reason.
-    steps:
-      - In the Vercel project behind https://numera-rush.vercel.app, add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Production.
-      - Redeploy so both values are baked into the bundle.
-      - Reload the site and confirm localStorage now holds sb-<ref>-auth-token, then start a bot duel.
-      - Re-check the leaderboard; if PowerSync still returns 401, align its instance with the Supabase JWKS.
   - id: showcase
     title: Replace the README demo placeholder
     steps:
