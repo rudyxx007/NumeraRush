@@ -211,10 +211,11 @@ live_verification:
 
 decisions:
   - id: keep-warm
-    choice: Keep the single free Render instance warm from GitHub Actions
+    choice: Keep the single free Render instance warm with an external uptime monitor
     why: The workspace holds one project and one free web service, so an always-on month costs at most 744 instance hours against the 750-hour allowance. That leaves about six hours of headroom; a second always-on free service would not fit, and exhausting the pool suspends every free service until the next month.
-    caveat: Scheduled GitHub runs can be delayed; a missed ping only costs one cold start, which the warm-up table covers.
-    workflow: .github/workflows/keep-warm.yml # every five minutes; a manual dispatch succeeded
+    caveat: The monitor must be created in the owner's uptime-service account; a missed ping only costs one cold start, which the warm-up table covers.
+    monitor: UptimeRobot free plan, HTTP(s) GET https://numerarush.onrender.com/healthz every 5 minutes (status pending-owner-setup)
+    removed: .github/workflows/keep-warm.yml # GitHub never emitted a scheduled run; an external monitor makes it redundant
 
 pending_user_actions:
   - id: showcase
