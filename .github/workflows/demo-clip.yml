@@ -21,6 +21,10 @@ jobs:
   record:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Guard: skip the whole job (success, not failure) until the demo spec files
+    # (e2e/demo.spec.ts + playwright.demo.config.ts) exist in the repo. This keeps
+    # the workflow green on commits that predate the recording scripts.
+    if: hashFiles('playwright.demo.config.ts') != '' && hashFiles('e2e/demo.spec.ts') != ''
     steps:
       - uses: actions/checkout@v4
 
