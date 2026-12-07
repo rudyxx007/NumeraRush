@@ -55,7 +55,7 @@ function getOrCreateDevUserId(): string {
   }
 }
 
-export async function ensureAnonSession(): Promise<Session | null> {
+async function createAnonSession(): Promise<Session | null> {
   if (!isSupabaseConfigured) {
     // Dev mode: return a synthetic session so the WebSocket client can authenticate.
     const userId = getOrCreateDevUserId();
@@ -90,6 +90,20 @@ export async function ensureAnonSession(): Promise<Session | null> {
     return null;
   }
   return anonymous.session;
+}
+
+let pendingSession: Promise<Session | null> | null = null;
+
+/**
+ * PowerSync and the socket both ask for credentials during startup. Supabase
+ * serializes auth calls behind a browser lock, so one shared sign-in keeps the
+ * socket from waiting on a second one — or minting a second anonymous user.
+ */
+export function ensureAnonSession(): Promise<Session | null> {
+  pendingSession ??= createAnonSession().finally(() => {
+    pendingSession = null;
+  });
+  return pendingSession;
 }
 
 export async function ensureAccessToken(): Promise<string | null> {
