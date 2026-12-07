@@ -24,7 +24,7 @@ function formatWhen(value: string): string {
 export function LeaderboardDrawer() {
   const open = useGameStore((state) => state.leaderboardOpen);
   const toggle = useGameStore((state) => state.toggleLeaderboard);
-  const playerName = useGameStore((state) => state.playerName);
+  const userId = useGameStore((state) => state.userId);
   const { rankings, recentMatches, isLoading } = useLeaderboard();
 
   useEffect(() => {
@@ -75,7 +75,7 @@ export function LeaderboardDrawer() {
               <div
                 key={row.id}
                 className={`mono grid grid-cols-[2rem_1fr_3.5rem_3.5rem] items-baseline gap-2 border-b border-rule py-2 text-[11px] ${
-                  row.player_name === playerName ? 'text-ultra' : 'text-ink'
+                  row.id === userId ? 'text-ultra' : 'text-ink'
                 }`}
               >
                 <span className="text-ink-faint">{index + 1}</span>
