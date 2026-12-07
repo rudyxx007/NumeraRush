@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { SupabaseRepo } from './db/supabase-repo';
 import { env } from './env';
 import { RoomManager } from './rooms/room-manager';
+import { parseAllowedOrigins } from './ws/origins';
 import { registerWsHandler } from './ws/ws-handler';
 
 const startedAtMs = Date.now();
@@ -20,9 +21,7 @@ const repo = new SupabaseRepo({
   secretKey: env.SUPABASE_SECRET_KEY,
 });
 const rooms = new RoomManager({ repo });
-const allowedOrigins = env.CORS_ORIGIN.split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const allowedOrigins = parseAllowedOrigins(env.CORS_ORIGIN);
 
 // Rows orphaned by a crash or a Render restart are unreadable anyway; clear them.
 void repo.pruneStaleLiveProgress(new Date(Date.now() - 60 * 60 * 1000).toISOString());
