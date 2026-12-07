@@ -9,6 +9,7 @@ import { TargetBanner } from './TargetBanner';
 export function ArenaView() {
   const room = useGameStore((state) => state.room);
   const userId = useGameStore((state) => state.userId);
+  const wsStatus = useGameStore((state) => state.wsStatus);
 
   if (!room) return null;
 
@@ -56,6 +57,12 @@ export function ArenaView() {
           </button>
         </div>
       </div>
+
+      {wsStatus !== 'connected' ? (
+        <output className="mono mt-4 block border border-rust bg-card px-4 py-2.5 text-[11px] text-rust">
+          Connection interrupted. Reconnecting automatically (30s grace window active)...
+        </output>
+      ) : null}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">
