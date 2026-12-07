@@ -38,7 +38,12 @@ export function CardBoard() {
         return;
       }
 
+      // Never hijack browser chords (Ctrl+R reload, Ctrl+Z undo, Cmd+…).
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
       const state = useGameStore.getState();
+      // Shortcuts must not act behind an open modal or drawer.
+      if (state.leaderboardOpen || state.roundSummary !== null || state.matchOver !== null) return;
       const currentRoom = state.room;
       if (!currentRoom || currentRoom.phase !== 'playing') return;
 
