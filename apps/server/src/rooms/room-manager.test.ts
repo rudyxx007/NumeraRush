@@ -617,4 +617,85 @@ describe('RoomManager', () => {
     await drainProgress(manager);
     expect(repo.progress.get('ABC123:u1')?.player_name).toBe('Renamed');
   });
+
+  it('emits OPPONENT_PROGRESS symmetrically for bot moves and bot undos', async () => {
+    const repo = new MockRepo();
+    // random() = 0.0 triggers the bot's initial detour (+ then undo) on rookie tier.
+    const manager = new RoomManager({
+      repo,
+      puzzleFactory: makePuzzle,
+      random: () => 0.0,
+      roomCodeFactory: () => 'sym123',
+    });
+    const hostSocket = new FakeSocket();
+
+    manager.createRoom(
+      { userId: 'u1', playerName: 'Host', socket: hostSocket },
+      { difficulty: 'easy', totalRounds: 1, mode: 'bot', botTier: 'rookie' },
+    );
+
+    // Advance past rookie minDelayMs (6500ms) -> detour move emits 1/3
+    await vi.advanceTimersByTimeAsync(6500);
+    await flushMicrotasks();
+    expect(hostSocket.last('OPPONENT_PROGRESS')).toEqual({
+      type: 'OPPONENT_PROGRESS',
+      userId: 'bot:rookie',
+      movesCompleted: 1,
+      movesRequired: 3,
+    });
+
+    // Advance past DETOUR_PAUSE_MS (1500ms) -> bot undo emits 0/3
+    await vi.advanceTimersByTimeAsync(1500);
+    await flushMicrotasks();
+    expect(hostSocket.last('OPPONENT_PROGRESS')).toEqual({
+      type: 'OPPONENT_PROGRESS',
+      userId: 'bot:rookie',
+      movesCompleted: 0,
+      movesRequired: 3,
+    });
+
+    // Advance past another 6500ms -> bot performs real move 1/3
+    await vi.advanceTimersByTimeAsync(6500);
+    await flushMicrotasks();
+    expect(hostSocket.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(1);
+  });
+
+  it('emits OPPONENT_PROGRESS on human undo and reset in PvP rooms', () => {
+    const repo = new MockRepo();
+    const manager = makeManager(repo, 'pvp123');
+    const pvpHost = new FakeSocket();
+    const pvpGuest = new FakeSocket();
+
+    manager.createRoom(
+      { userId: 'p1', playerName: 'P1', socket: pvpHost },
+      { difficulty: 'easy', totalRounds: 1, mode: 'pvp' },
+    );
+    manager.joinRoom('PVP123', { userId: 'p2', playerName: 'P2', socket: pvpGuest });
+    manager.setReady('p1', true);
+    manager.setReady('p2', true);
+
+    manager.handleMove('p1', {
+      type: 'MAKE_MOVE',
+      roundNumber: 1,
+      cardAId: 'c_0',
+      cardBId: 'c_1',
+      operator: '+',
+    });
+    expect(pvpGuest.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(1);
+
+    manager.handleUndo('p1', { type: 'UNDO_MOVE', roundNumber: 1 });
+    expect(pvpGuest.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(0);
+
+    manager.handleMove('p1', {
+      type: 'MAKE_MOVE',
+      roundNumber: 1,
+      cardAId: 'c_0',
+      cardBId: 'c_1',
+      operator: '+',
+    });
+    expect(pvpGuest.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(1);
+
+    manager.handleReset('p1', { type: 'RESET_BOARD', roundNumber: 1 });
+    expect(pvpGuest.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(0);
+  });
 });

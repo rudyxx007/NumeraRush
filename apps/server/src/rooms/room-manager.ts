@@ -295,8 +295,7 @@ export class RoomManager {
 
     player.board = undoMove(player.board);
     player.movesCompleted = player.board.history.length;
-    this.touch(room);
-    this.sendBoardUpdate(player, round.roundNumber);
+    this.publishBoardChange(room, player, round.roundNumber, true);
     this.persistProgress(room);
   }
 
@@ -318,8 +317,7 @@ export class RoomManager {
 
     player.board = resetBoard(player.board);
     player.movesCompleted = 0;
-    this.touch(room);
-    this.sendBoardUpdate(player, round.roundNumber);
+    this.publishBoardChange(room, player, round.roundNumber, true);
     this.persistProgress(room);
   }
 
@@ -633,8 +631,21 @@ export class RoomManager {
 
     bot.board = undoMove(bot.board);
     bot.movesCompleted = bot.board.history.length;
-    this.touch(room);
+    this.publishBoardChange(room, bot, roundNumber, false);
     this.persistProgress(room);
+  }
+
+  private publishBoardChange(
+    room: RoomRuntime,
+    player: PlayerRuntime,
+    roundNumber: number,
+    notifySelf: boolean,
+  ): void {
+    this.touch(room);
+    if (notifySelf) {
+      this.sendBoardUpdate(player, roundNumber);
+    }
+    this.sendOpponentProgress(room, player);
   }
 
   private applyPlayerMove(
@@ -659,12 +670,7 @@ export class RoomManager {
       );
       player.board = result.nextState;
       player.movesCompleted = result.movesCompleted;
-      this.touch(room);
-
-      if (notify) {
-        this.sendBoardUpdate(player, round.roundNumber);
-        this.sendOpponentProgress(room, player);
-      }
+      this.publishBoardChange(room, player, round.roundNumber, notify);
 
       if (result.isWin) {
         this.resolveWin(room, player, result.winningExpr);

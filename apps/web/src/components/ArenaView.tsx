@@ -20,7 +20,9 @@ export function ArenaView() {
     ? BOT_PROFILES[room.botTier ?? 'rookie'].name
     : (opponent?.playerName ?? 'Opponent');
   const opponentOnline = bot ? true : Boolean(opponent?.connected);
-  const rivalScore = room.players.find((player) => player.userId !== userId)?.score ?? 0;
+  const rival = room.players.find((player) => player.userId !== userId);
+  const rivalScore = rival?.score ?? 0;
+  const rivalMoves = rival?.movesCompleted ?? 0;
 
   return (
     <main className="shell pb-16 pt-6">
@@ -38,6 +40,11 @@ export function ArenaView() {
               className={`dot ${opponentOnline ? 'text-forest' : 'text-rust'}`}
               aria-hidden="true"
             />
+            {room.phase === 'playing' && room.movesRequired > 0 ? (
+              <span className="text-ink-faint">
+                · {rivalMoves}/{room.movesRequired}
+              </span>
+            ) : null}
           </span>
         </div>
 
