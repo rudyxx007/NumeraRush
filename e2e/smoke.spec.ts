@@ -44,3 +44,34 @@ test('standings drawer opens and closes with Escape', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeHidden();
 });
+
+test('two active players auto-match by Elo in queue and start a duel', async ({ browser }) => {
+  const ctxA = await browser.newContext();
+  const ctxB = await browser.newContext();
+  const pageA = await ctxA.newPage();
+  const pageB = await ctxB.newPage();
+
+  try {
+    await Promise.all([pageA.goto('/'), pageB.goto('/')]);
+    const matchBtnA = pageA.getByRole('button', { name: 'Find Elo match' });
+    const matchBtnB = pageB.getByRole('button', { name: 'Find Elo match' });
+    await expect(matchBtnA).toBeEnabled({ timeout: 15_000 });
+    await expect(matchBtnB).toBeEnabled({ timeout: 15_000 });
+
+    await matchBtnA.click();
+    await expect(pageA.getByText(/matching active rivals/)).toBeVisible({ timeout: 5_000 });
+
+    await matchBtnB.click();
+    await Promise.all([
+      expect(pageA.getByRole('button', { name: /^Card 1:/ })).toBeVisible({ timeout: 10_000 }),
+      expect(pageB.getByRole('button', { name: /^Card 1:/ })).toBeVisible({ timeout: 10_000 }),
+    ]);
+
+    await pageA.getByRole('button', { name: /^Card 1:/ }).click();
+    await pageA.getByRole('button', { name: 'Operator +' }).click();
+    await pageA.getByRole('button', { name: /^Card 2:/ }).click();
+    await expect(pageA.getByText(/1 \/ 3 merges/)).toBeVisible({ timeout: 5_000 });
+  } finally {
+    await Promise.all([ctxA.close(), ctxB.close()]);
+  }
+});

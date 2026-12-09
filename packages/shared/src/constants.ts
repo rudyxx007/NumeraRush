@@ -105,6 +105,12 @@ export const STARTING_ELO = 1200;
 export const ELO_K = 32;
 export const BOT_ELO_CAP = 16;
 
+export const MATCHMAKING_INITIAL_RANGE = 100;
+export const MATCHMAKING_RANGE_STEP = 100;
+export const MATCHMAKING_STEP_INTERVAL_MS = 4000;
+export const MATCHMAKING_MAX_BOUNDED_RANGE = 600;
+export const MATCHMAKING_UNBOUNDED_AFTER_MS = 24_000;
+
 export const ROUND_WIN_BASE_POINTS = 1000;
 export const ROUND_WIN_SPEED_POINTS = 1000;
 

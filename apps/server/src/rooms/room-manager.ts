@@ -28,6 +28,7 @@ import {
 import { customAlphabet, nanoid } from 'nanoid';
 import type { ISupabaseRepo, LiveProgressInsert, MatchResultInsert } from '../db/supabase-repo';
 import { type BotAction, startBotRunner } from '../engine/bot-runner';
+import { type QueueCandidate, queueTolerance, selectMatchPairs } from '../engine/matchmaking';
 import { type GeneratedPuzzle, generatePuzzle } from '../engine/puzzle-generator';
 import {
   EngineError,
@@ -52,6 +53,16 @@ export interface CreateRoomInput {
   totalRounds: RoundCount;
   mode: GameMode;
   botTier?: BotTier;
+}
+
+export interface JoinQueueInput {
+  difficulty: Difficulty;
+  totalRounds: RoundCount;
+}
+
+interface QueueEntry extends QueueCandidate {
+  socket: SocketSink | null;
+  lastTolerance: number | null;
 }
 
 export interface RoomManagerOptions {
@@ -80,6 +91,8 @@ interface MoveInput {
 
 export class RoomManager {
   private readonly rooms = new Map<string, RoomRuntime>();
+  private readonly queue = new Map<string, QueueEntry>();
+  private queueTimer: ReturnType<typeof setInterval> | null = null;
   private readonly repo: ISupabaseRepo | undefined;
   private readonly now: () => number;
   private readonly random: () => number;
@@ -106,6 +119,14 @@ export class RoomManager {
     return this.rooms.size;
   }
 
+  get queuedCount(): number {
+    return this.queue.size;
+  }
+
+  getUserRoomCode(userId: string): string | null {
+    return this.findRoomByUser(userId)?.code ?? null;
+  }
+
   getRoom(roomCode: string): RoomRuntime | undefined {
     return this.rooms.get(normalizeRoomCode(roomCode));
   }
@@ -120,6 +141,7 @@ export class RoomManager {
       return null;
     }
 
+    this.leaveQueue(identity.userId, true);
     this.detachExisting(identity.userId);
 
     const timestamp = this.now();
@@ -183,6 +205,7 @@ export class RoomManager {
 
     // A player may only hold a seat in one room: joining another room releases
     // the previous seat (including any live-progress row it owned).
+    this.leaveQueue(identity.userId, true);
     this.detachExisting(identity.userId);
 
     const player = this.createHumanPlayer(identity, false);
@@ -227,6 +250,174 @@ export class RoomManager {
     return { userId: player.userId, roomCode: room.code };
   }
 
+  joinQueue(identity: PlayerIdentity & { elo: number }, input: JoinQueueInput): RoomRuntime | null {
+    this.detachExisting(identity.userId);
+    this.queue.delete(identity.userId);
+
+    const timestamp = this.now();
+    const initialTolerance = queueTolerance(0);
+    const entry: QueueEntry = {
+      userId: identity.userId,
+      playerName: identity.playerName,
+      elo: identity.elo,
+      difficulty: input.difficulty,
+      totalRounds: input.totalRounds,
+      enqueuedAtMs: timestamp,
+      socket: identity.socket,
+      lastTolerance: initialTolerance,
+    };
+    this.queue.set(identity.userId, entry);
+
+    const matchedRoom = this.matchFromQueue(timestamp, identity.userId);
+    if (matchedRoom) {
+      if (this.queue.size === 0) this.stopQueueTimer();
+      return matchedRoom;
+    }
+
+    if (this.queue.has(identity.userId)) {
+      this.sendTo(entry.socket, {
+        type: 'QUEUE_STATUS',
+        queued: true,
+        difficulty: entry.difficulty,
+        totalRounds: entry.totalRounds,
+        elo: entry.elo,
+        tolerance: entry.lastTolerance,
+        queuedAtMs: entry.enqueuedAtMs,
+      });
+      this.ensureQueueTimer();
+    }
+    return null;
+  }
+
+  leaveQueue(userId: string, notify = true): boolean {
+    const entry = this.queue.get(userId);
+    if (!entry) return false;
+    this.queue.delete(userId);
+    if (this.queue.size === 0) {
+      this.stopQueueTimer();
+    }
+    if (notify) {
+      this.sendTo(entry.socket, { type: 'QUEUE_STATUS', queued: false });
+    }
+    return true;
+  }
+
+  /** Evaluates queued players with expanding Elo windows; returns matches formed. */
+  sweepQueue(now: number = this.now()): number {
+    if (this.queue.size === 0) {
+      this.stopQueueTimer();
+      return 0;
+    }
+
+    const pairs = selectMatchPairs([...this.queue.values()], now);
+    let matched = 0;
+    for (const [first, second] of pairs) {
+      if (this.createMatchedRoom(first, second, now)) {
+        matched += 1;
+      }
+    }
+
+    for (const entry of this.queue.values()) {
+      const tolerance = queueTolerance(now - entry.enqueuedAtMs);
+      if (tolerance !== entry.lastTolerance) {
+        entry.lastTolerance = tolerance;
+        this.sendTo(entry.socket, {
+          type: 'QUEUE_STATUS',
+          queued: true,
+          difficulty: entry.difficulty,
+          totalRounds: entry.totalRounds,
+          elo: entry.elo,
+          tolerance,
+          queuedAtMs: entry.enqueuedAtMs,
+        });
+      }
+    }
+
+    if (this.queue.size === 0) {
+      this.stopQueueTimer();
+    }
+    return matched;
+  }
+
+  private matchFromQueue(now: number, targetUserId: string): RoomRuntime | null {
+    const pairs = selectMatchPairs([...this.queue.values()], now);
+    let targetRoom: RoomRuntime | null = null;
+    for (const [first, second] of pairs) {
+      const room = this.createMatchedRoom(first, second, now);
+      if (room && (first.userId === targetUserId || second.userId === targetUserId)) {
+        targetRoom = room;
+      }
+    }
+    return targetRoom;
+  }
+
+  private createMatchedRoom(
+    first: QueueEntry,
+    second: QueueEntry,
+    timestamp: number,
+  ): RoomRuntime | null {
+    if (this.rooms.size >= this.maxRooms) {
+      this.queue.delete(first.userId);
+      this.queue.delete(second.userId);
+      this.sendErrorToSocket(
+        first.socket,
+        'SERVER_FULL',
+        'Server is at room capacity, please retry shortly',
+      );
+      this.sendErrorToSocket(
+        second.socket,
+        'SERVER_FULL',
+        'Server is at room capacity, please retry shortly',
+      );
+      return null;
+    }
+
+    this.queue.delete(first.userId);
+    this.queue.delete(second.userId);
+
+    const room: RoomRuntime = {
+      code: this.nextRoomCode(),
+      mode: 'pvp',
+      botTier: null,
+      difficulty: first.difficulty,
+      totalRounds: first.totalRounds,
+      currentRound: 0,
+      phase: 'waiting',
+      players: new Map(),
+      round: null,
+      createdAt: timestamp,
+      lastActivityAt: timestamp,
+      transitionTimer: null,
+      cleanupTimer: null,
+      progressQueue: Promise.resolve(),
+    };
+    this.rooms.set(room.code, room);
+
+    const playerA = this.createHumanPlayer(first, true);
+    const playerB = this.createHumanPlayer(second, true);
+    room.players.set(playerA.userId, playerA);
+    room.players.set(playerB.userId, playerB);
+
+    this.sendTo(first.socket, { type: 'QUEUE_STATUS', queued: false });
+    this.sendTo(second.socket, { type: 'QUEUE_STATUS', queued: false });
+    this.startRound(room, 1);
+    return room;
+  }
+
+  private ensureQueueTimer(): void {
+    if (this.queueTimer) return;
+    this.queueTimer = setInterval(() => {
+      this.sweepQueue();
+    }, 2000);
+    this.queueTimer.unref?.();
+  }
+
+  private stopQueueTimer(): void {
+    if (!this.queueTimer) return;
+    clearInterval(this.queueTimer);
+    this.queueTimer = null;
+  }
+
   setReady(userId: string, ready: boolean): void {
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
@@ -239,8 +430,12 @@ export class RoomManager {
     this.persistProgress(room);
   }
 
-  /** Mirror a live display-name edit into the room, peers, and replica rows. */
+  /** Mirror a live display-name edit into the room, queue, peers, and replica rows. */
   updatePlayerName(userId: string, playerName: string): void {
+    const queued = this.queue.get(userId);
+    if (queued) {
+      queued.playerName = playerName;
+    }
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
     if (!room || !player) return;
@@ -396,6 +591,11 @@ export class RoomManager {
   }
 
   handleDisconnect(userId: string, socket?: SocketSink): void {
+    const queued = this.queue.get(userId);
+    if (queued && (socket === undefined || queued.socket === socket)) {
+      this.leaveQueue(userId, false);
+    }
+
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
     if (!room || !player || player.isBot) return;
@@ -427,6 +627,8 @@ export class RoomManager {
 
   /** Tear every room down: used during shutdown so no timer fires afterwards. */
   destroyAll(): void {
+    this.stopQueueTimer();
+    this.queue.clear();
     for (const roomCode of [...this.rooms.keys()]) {
       this.destroyRoom(roomCode);
     }

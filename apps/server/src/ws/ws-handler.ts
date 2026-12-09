@@ -1,4 +1,9 @@
-import { ClientMessageSchema, type ErrorCode, type ServerMessage } from '@numera/shared';
+import {
+  ClientMessageSchema,
+  type ErrorCode,
+  STARTING_ELO,
+  type ServerMessage,
+} from '@numera/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ISupabaseRepo } from '../db/supabase-repo';
 import { env } from '../env';
@@ -14,6 +19,7 @@ const DEFAULT_MAX_CONNECTIONS_PER_IP = 20;
 interface ConnectionState {
   userId: string | null;
   playerName: string;
+  elo: number;
   roomCode: string | null;
 }
 
@@ -62,7 +68,12 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
     connectionsByIp.set(clientIp, (connectionsByIp.get(clientIp) ?? 0) + 1);
     totalConnections += 1;
 
-    const state: ConnectionState = { userId: null, playerName: '', roomCode: null };
+    const state: ConnectionState = {
+      userId: null,
+      playerName: '',
+      elo: STARTING_ELO,
+      roomCode: null,
+    };
 
     const authTimer = setTimeout(() => {
       if (!state.userId) socket.close(1008, 'Authentication timeout');
@@ -128,10 +139,12 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
           fail('UNAUTHORIZED', 'Invalid or expired session token');
           return;
         }
+        const elo = await deps.repo.getPlayerElo(user.userId);
         clearTimeout(authTimer);
         state.userId = user.userId;
         state.playerName = message.playerName;
-        send({ type: 'AUTH_OK', userId: user.userId, playerName: message.playerName });
+        state.elo = elo;
+        send({ type: 'AUTH_OK', userId: user.userId, playerName: message.playerName, elo });
         return;
       }
 
@@ -184,13 +197,29 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
           state.playerName = message.playerName;
           deps.rooms.updatePlayerName(userId, message.playerName);
           break;
-        case 'MAKE_MOVE':
-          if (!state.roomCode) {
+        case 'JOIN_QUEUE': {
+          const elo = await deps.repo.getPlayerElo(userId);
+          state.elo = elo;
+          const room = deps.rooms.joinQueue(
+            { userId, playerName: state.playerName, socket: sink, elo },
+            { difficulty: message.difficulty, totalRounds: message.totalRounds },
+          );
+          if (room) state.roomCode = room.code;
+          break;
+        }
+        case 'LEAVE_QUEUE':
+          deps.rooms.leaveQueue(userId);
+          break;
+        case 'MAKE_MOVE': {
+          const activeRoomCode = state.roomCode ?? deps.rooms.getUserRoomCode(userId);
+          if (!activeRoomCode) {
             fail('ROOM_NOT_FOUND', 'Join a room before making moves');
             break;
           }
+          state.roomCode = activeRoomCode;
           deps.rooms.handleMove(userId, message);
           break;
+        }
         case 'UNDO_MOVE':
           deps.rooms.handleUndo(userId, message);
           break;

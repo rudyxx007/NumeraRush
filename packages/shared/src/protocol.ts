@@ -159,6 +159,16 @@ export const LeaveRoomMessageSchema = z.object({
   type: z.literal('LEAVE_ROOM'),
 });
 
+export const JoinQueueMessageSchema = z.object({
+  type: z.literal('JOIN_QUEUE'),
+  difficulty: DifficultySchema,
+  totalRounds: RoundCountSchema,
+});
+
+export const LeaveQueueMessageSchema = z.object({
+  type: z.literal('LEAVE_QUEUE'),
+});
+
 export const PingMessageSchema = z.object({
   type: z.literal('PING'),
 });
@@ -175,6 +185,8 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ResetBoardMessageSchema,
   RematchMessageSchema,
   LeaveRoomMessageSchema,
+  JoinQueueMessageSchema,
+  LeaveQueueMessageSchema,
   PingMessageSchema,
 ]);
 
@@ -190,6 +202,8 @@ export type UndoMoveMessage = z.infer<typeof UndoMoveMessageSchema>;
 export type ResetBoardMessage = z.infer<typeof ResetBoardMessageSchema>;
 export type RematchMessage = z.infer<typeof RematchMessageSchema>;
 export type LeaveRoomMessage = z.infer<typeof LeaveRoomMessageSchema>;
+export type JoinQueueMessage = z.infer<typeof JoinQueueMessageSchema>;
+export type LeaveQueueMessage = z.infer<typeof LeaveQueueMessageSchema>;
 export type PingMessage = z.infer<typeof PingMessageSchema>;
 
 /* ------------------------------------------------------------------ */
@@ -200,6 +214,7 @@ export const AuthOkMessageSchema = z.object({
   type: z.literal('AUTH_OK'),
   userId: z.string(),
   playerName: z.string(),
+  elo: z.number().int().optional(),
 });
 
 export const RoomStateMessageSchema = z.object({
@@ -264,6 +279,16 @@ export const ErrorMessageSchema = z.object({
   message: z.string(),
 });
 
+export const QueueStatusMessageSchema = z.object({
+  type: z.literal('QUEUE_STATUS'),
+  queued: z.boolean(),
+  difficulty: DifficultySchema.optional(),
+  totalRounds: RoundCountSchema.optional(),
+  elo: z.number().int().optional(),
+  tolerance: z.number().int().nullable().optional(),
+  queuedAtMs: z.number().optional(),
+});
+
 export const PongMessageSchema = z.object({
   type: z.literal('PONG'),
 });
@@ -275,6 +300,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   OpponentProgressMessageSchema,
   RoundOverMessageSchema,
   MatchOverMessageSchema,
+  QueueStatusMessageSchema,
   ErrorMessageSchema,
   PongMessageSchema,
 ]);
@@ -286,5 +312,6 @@ export type BoardUpdateMessage = z.infer<typeof BoardUpdateMessageSchema>;
 export type OpponentProgressMessage = z.infer<typeof OpponentProgressMessageSchema>;
 export type RoundOverMessage = z.infer<typeof RoundOverMessageSchema>;
 export type MatchOverMessage = z.infer<typeof MatchOverMessageSchema>;
+export type QueueStatusMessage = z.infer<typeof QueueStatusMessageSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 export type PongMessage = z.infer<typeof PongMessageSchema>;

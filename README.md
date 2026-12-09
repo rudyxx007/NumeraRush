@@ -4,7 +4,9 @@
 
 [![CI](https://github.com/rudyxx007/NumeraRush/actions/workflows/ci.yml/badge.svg)](https://github.com/rudyxx007/NumeraRush/actions/workflows/ci.yml)
 
-> Demo link and screen recording are added after the cloud deployment steps below are completed.
+> **Live demo:** https://numera-rush.vercel.app
+
+https://github.com/user-attachments/assets/1b38227e-d06a-4443-93b3-44c2de15ee73
 
 ## Architecture
 

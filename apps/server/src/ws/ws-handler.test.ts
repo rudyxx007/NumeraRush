@@ -25,8 +25,23 @@ const AUTH_TOKEN = 'test-token';
 const AUTH_USER_ID = 'user-1';
 
 class StubRepo implements ISupabaseRepo {
+  private readonly elos = new Map<string, number>();
+
+  setElo(userId: string, elo: number): void {
+    this.elos.set(userId, elo);
+  }
+
   async verifyUserToken(jwt: string): Promise<{ userId: string } | null> {
-    return jwt === AUTH_TOKEN ? { userId: AUTH_USER_ID } : null;
+    if (jwt === AUTH_TOKEN) return { userId: AUTH_USER_ID };
+    if (jwt.startsWith('token:')) {
+      const userId = jwt.slice(6).trim();
+      return userId ? { userId } : null;
+    }
+    return null;
+  }
+
+  async getPlayerElo(userId: string): Promise<number> {
+    return this.elos.get(userId) ?? 1200;
   }
 
   async upsertLiveProgress(): Promise<void> {}
@@ -272,6 +287,50 @@ describe('WebSocket handler', () => {
     const closeInfo = await client.waitForClose(4000);
     expect(closeInfo.code).toBe(1008);
     expect(client.hasError(['RATE_LIMITED'])).toBe(true);
+  });
+
+  it('auto-matches two queued WebSocket players by Elo and lets both submit moves', async () => {
+    harness = await startHarness();
+    const clientA = await harness.connect();
+    const clientB = await harness.connect();
+
+    clientA.send({ type: 'AUTH', token: 'token:queue-a', playerName: 'Ada' });
+    const authA = await clientA.waitFor('AUTH_OK');
+    expect(authA.elo).toBe(1200);
+
+    clientB.send({ type: 'AUTH', token: 'token:queue-b', playerName: 'Gauss' });
+    const authB = await clientB.waitFor('AUTH_OK');
+    expect(authB.elo).toBe(1200);
+
+    clientA.send({ type: 'JOIN_QUEUE', difficulty: 'easy', totalRounds: 1 });
+    const queuedMsg = await clientA.waitForMatch('QUEUE_STATUS', (msg) => msg.queued);
+    expect(queuedMsg.tolerance).toBe(100);
+
+    clientB.send({ type: 'JOIN_QUEUE', difficulty: 'easy', totalRounds: 1 });
+    const [stateA, stateB] = await Promise.all([
+      clientA.waitForMatch('ROOM_STATE', (msg) => msg.phase === 'playing'),
+      clientB.waitForMatch('ROOM_STATE', (msg) => msg.phase === 'playing'),
+    ]);
+
+    expect(stateA.roomCode).toBe(stateB.roomCode);
+    expect(stateA.players.map((p) => p.playerName).sort()).toEqual(['Ada', 'Gauss']);
+
+    // Player A (who entered the queue first) must be able to submit moves right away
+    const card0 = stateA.cards[0];
+    const card1 = stateA.cards[1];
+    expect(card0).toBeDefined();
+    expect(card1).toBeDefined();
+    clientA.send({
+      type: 'MAKE_MOVE',
+      roundNumber: 1,
+      cardAId: card0?.id,
+      cardBId: card1?.id,
+      operator: '+',
+    });
+    const boardA = await clientA.waitFor('BOARD_UPDATE');
+    expect(boardA.movesCompleted).toBe(1);
+    const rivalProgress = await clientB.waitFor('OPPONENT_PROGRESS');
+    expect(rivalProgress.movesCompleted).toBe(1);
   });
 
   it('closes an unauthenticated socket after the auth timeout', async () => {

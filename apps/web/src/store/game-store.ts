@@ -7,6 +7,7 @@ import {
   type RoomStateMessage,
   type RoundCount,
   type RoundOverMessage,
+  STARTING_ELO,
   type ServerMessage,
   normalizeRoomCode,
 } from '@numera/shared';
@@ -49,11 +50,21 @@ export interface CreateRoomForm {
   botTier?: BotTier;
 }
 
+export interface QueueStatusState {
+  difficulty: Difficulty;
+  totalRounds: RoundCount;
+  elo: number;
+  tolerance: number | null;
+  queuedAtMs: number;
+}
+
 interface GameStore {
   playerName: string;
   userId: string | null;
+  playerElo: number | null;
   wsStatus: WsStatus;
   room: RoomStateMessage | null;
+  queueStatus: QueueStatusState | null;
   deadlineLocalMs: number | null;
   selectedCardId: string | null;
   selectedOperator: Operator | null;
@@ -73,6 +84,8 @@ interface GameStore {
   dismissMatchOver: () => void;
   createRoom: (form: CreateRoomForm) => void;
   joinRoom: (roomCode: string) => void;
+  joinQueue: (difficulty: Difficulty, totalRounds: RoundCount) => void;
+  leaveQueue: () => void;
   setReady: (ready: boolean) => void;
   undo: () => void;
   reset: () => void;
@@ -87,7 +100,24 @@ export const useGameStore = create<GameStore>((set, get) => {
   const handleMessage = (message: ServerMessage): void => {
     switch (message.type) {
       case 'AUTH_OK':
-        set({ userId: message.userId });
+        set({ userId: message.userId, playerElo: message.elo ?? STARTING_ELO });
+        break;
+
+      case 'QUEUE_STATUS':
+        if (message.queued && message.difficulty && message.totalRounds) {
+          set({
+            queueStatus: {
+              difficulty: message.difficulty,
+              totalRounds: message.totalRounds,
+              elo: message.elo ?? get().playerElo ?? STARTING_ELO,
+              tolerance: message.tolerance ?? null,
+              queuedAtMs: message.queuedAtMs ?? Date.now(),
+            },
+            error: null,
+          });
+        } else {
+          set({ queueStatus: null });
+        }
         break;
 
       case 'ROOM_STATE': {
@@ -97,6 +127,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         });
         set((state) => ({
           room: message,
+          queueStatus: null,
           deadlineLocalMs:
             message.deadlineMs === null
               ? null
@@ -175,14 +206,20 @@ export const useGameStore = create<GameStore>((set, get) => {
         break;
 
       case 'MATCH_OVER':
-        set((state) => ({
-          matchOver: message,
-          roundSummary: null,
-          selectedCardId: null,
-          selectedOperator: null,
-          deadlineLocalMs: null,
-          room: state.room ? { ...state.room, phase: 'match_over', deadlineMs: null } : null,
-        }));
+        set((state) => {
+          const selfStanding = state.userId
+            ? message.standings.find((standing) => standing.userId === state.userId)
+            : undefined;
+          return {
+            matchOver: message,
+            roundSummary: null,
+            selectedCardId: null,
+            selectedOperator: null,
+            deadlineLocalMs: null,
+            playerElo: selfStanding ? selfStanding.eloAfter : state.playerElo,
+            room: state.room ? { ...state.room, phase: 'match_over', deadlineMs: null } : null,
+          };
+        });
         break;
 
       case 'ERROR': {
@@ -207,8 +244,10 @@ export const useGameStore = create<GameStore>((set, get) => {
   return {
     playerName: readPlayerName(),
     userId: null,
+    playerElo: null,
     wsStatus: 'idle',
     room: null,
+    queueStatus: null,
     deadlineLocalMs: null,
     selectedCardId: null,
     selectedOperator: null,
@@ -228,11 +267,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         getPlayerName: () => get().playerName,
         onMessage: handleMessage,
         onStatus: (wsStatus) =>
-          set((state) => ({
+          set(() => ({
             wsStatus,
             // AUTH_OK is per connection: never let a stale userId re-enable the
             // lobby buttons while the socket is down or re-authenticating.
-            ...(wsStatus === 'disconnected' || wsStatus === 'connecting' ? { userId: null } : {}),
+            ...(wsStatus === 'disconnected' || wsStatus === 'connecting'
+              ? { userId: null, queueStatus: null }
+              : {}),
           })),
         onError: (message) => disconnectNotice(message),
       });
@@ -297,6 +338,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     dismissMatchOver: () => set({ matchOver: null }),
 
     createRoom: (form) => {
+      set({ queueStatus: null });
       const sent = client?.send({
         type: 'CREATE_ROOM',
         difficulty: form.difficulty,
@@ -318,11 +360,29 @@ export const useGameStore = create<GameStore>((set, get) => {
         });
         return;
       }
+      set({ queueStatus: null });
       const sent = client?.send({ type: 'JOIN_ROOM', roomCode: code });
       if (!sent) {
         disconnectNotice('Not connected to the game server yet. Retrying…');
         client?.connect();
       }
+    },
+
+    joinQueue: (difficulty, totalRounds) => {
+      const sent = client?.send({
+        type: 'JOIN_QUEUE',
+        difficulty,
+        totalRounds,
+      });
+      if (!sent) {
+        disconnectNotice('Not connected to the game server yet. Retrying…');
+        client?.connect();
+      }
+    },
+
+    leaveQueue: () => {
+      client?.send({ type: 'LEAVE_QUEUE' });
+      set({ queueStatus: null });
     },
 
     setReady: (ready) => {

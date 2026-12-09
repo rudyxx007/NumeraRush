@@ -56,6 +56,7 @@ export interface EloSnapshot {
 
 export interface ISupabaseRepo {
   verifyUserToken(jwt: string): Promise<{ userId: string } | null>;
+  getPlayerElo(userId: string): Promise<number>;
   upsertLiveProgress(row: LiveProgressInsert): Promise<void>;
   deleteRoomLiveProgress(roomCode: string): Promise<void>;
   pruneStaleLiveProgress(olderThanIso: string): Promise<void>;
@@ -125,6 +126,29 @@ export class SupabaseRepo implements ISupabaseRepo {
     } catch (error) {
       console.error('[supabase] verifyUserToken failed', error);
       return null;
+    }
+  }
+
+  async getPlayerElo(userId: string): Promise<number> {
+    if (this.devMode) {
+      return STARTING_ELO;
+    }
+    try {
+      const { data, error } = await (this.client as SupabaseClient)
+        .from('player_stats')
+        .select('elo_rating')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error) {
+        console.warn('[supabase] getPlayerElo read rejected', error.message);
+        return STARTING_ELO;
+      }
+      const rating = (data as { elo_rating: number | null } | null)?.elo_rating;
+      return typeof rating === 'number' && Number.isFinite(rating) ? rating : STARTING_ELO;
+    } catch (error) {
+      console.warn('[supabase] getPlayerElo threw', error);
+      return STARTING_ELO;
     }
   }
 

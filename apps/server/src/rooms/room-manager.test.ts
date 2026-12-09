@@ -44,6 +44,10 @@ class MockRepo implements ISupabaseRepo {
     return jwt.startsWith('user:') ? { userId: jwt.slice(5) } : null;
   }
 
+  async getPlayerElo(): Promise<number> {
+    return 1200;
+  }
+
   async upsertLiveProgress(row: LiveProgressInsert): Promise<void> {
     this.progress.set(row.id, row);
   }
@@ -697,5 +701,81 @@ describe('RoomManager', () => {
 
     manager.handleReset('p1', { type: 'RESET_BOARD', roundNumber: 1 });
     expect(pvpGuest.last('OPPONENT_PROGRESS')?.movesCompleted).toBe(0);
+  });
+
+  it('auto-matches queued active players by Elo immediately and expands tolerance on sweep', () => {
+    let clock = 1000;
+    let codeSeq = 0;
+    const manager = new RoomManager({
+      repo: new MockRepo(),
+      now: () => clock,
+      puzzleFactory: makePuzzle,
+      roomCodeFactory: () => `AUTO9${++codeSeq}`,
+    });
+
+    const p1 = new FakeSocket();
+    const p2 = new FakeSocket();
+    const p3 = new FakeSocket();
+
+    // First player enters queue (Elo 1200)
+    expect(
+      manager.joinQueue(
+        { userId: 'u1', playerName: 'Ada', socket: p1, elo: 1200 },
+        { difficulty: 'easy', totalRounds: 1 },
+      ),
+    ).toBeNull();
+    expect(manager.queuedCount).toBe(1);
+    expect(p1.last('QUEUE_STATUS')).toMatchObject({
+      queued: true,
+      elo: 1200,
+      tolerance: 100,
+    });
+
+    // Distant Elo (1450 -> gap 250 > 100) holds in queue instead of immediate match
+    expect(
+      manager.joinQueue(
+        { userId: 'u2', playerName: 'Euler', socket: p2, elo: 1450 },
+        { difficulty: 'easy', totalRounds: 1 },
+      ),
+    ).toBeNull();
+    expect(manager.queuedCount).toBe(2);
+
+    // Close Elo (1240 -> gap 40 <= 100) pairs immediately with Ada, leaving Euler queued
+    const matched = manager.joinQueue(
+      { userId: 'u3', playerName: 'Gauss', socket: p3, elo: 1240 },
+      { difficulty: 'easy', totalRounds: 1 },
+    );
+    expect(matched).not.toBeNull();
+    expect(manager.queuedCount).toBe(1);
+    expect(p1.last('QUEUE_STATUS')?.queued).toBe(false);
+    expect(p3.last('QUEUE_STATUS')?.queued).toBe(false);
+    expect(p1.last('ROOM_STATE')?.phase).toBe('playing');
+    expect(p3.last('ROOM_STATE')?.players).toHaveLength(2);
+
+    // Cancel Euler and verify clean queue removal
+    expect(manager.leaveQueue('u2')).toBe(true);
+    expect(manager.queuedCount).toBe(0);
+    expect(p2.last('QUEUE_STATUS')?.queued).toBe(false);
+
+    // Re-queue two distant players and verify sweepQueue pairs them once tolerance widens to ±300
+    manager.joinQueue(
+      { userId: 'u4', playerName: 'Noether', socket: p1, elo: 1000 },
+      { difficulty: 'medium', totalRounds: 3 },
+    );
+    manager.joinQueue(
+      { userId: 'u5', playerName: 'Hilbert', socket: p2, elo: 1280 },
+      { difficulty: 'medium', totalRounds: 3 },
+    );
+    expect(manager.queuedCount).toBe(2);
+
+    clock += 4000;
+    expect(manager.sweepQueue()).toBe(0);
+    expect(p1.last('QUEUE_STATUS')?.tolerance).toBe(200);
+
+    clock += 4000;
+    expect(manager.sweepQueue()).toBe(1);
+    expect(manager.queuedCount).toBe(0);
+
+    manager.destroyAll();
   });
 });

@@ -9,9 +9,10 @@ import {
   MAX_PLAYERS,
   ROUND_COUNTS,
   type RoundCount,
+  STARTING_ELO,
   normalizeRoomCode,
 } from '@numera/shared';
-import { ArrowRight, Copy, DoorOpen, Hash, Swords } from 'lucide-react';
+import { ArrowRight, Copy, DoorOpen, Hash, Radar, Swords, X } from 'lucide-react';
 import { type CSSProperties, useEffect, useState } from 'react';
 import { useGameStore } from '../store/game-store';
 
@@ -43,6 +44,10 @@ function ProofExpression() {
 export function LobbyView() {
   const createRoom = useGameStore((state) => state.createRoom);
   const joinRoom = useGameStore((state) => state.joinRoom);
+  const joinQueue = useGameStore((state) => state.joinQueue);
+  const leaveQueue = useGameStore((state) => state.leaveQueue);
+  const queueStatus = useGameStore((state) => state.queueStatus);
+  const playerElo = useGameStore((state) => state.playerElo);
   const wsStatus = useGameStore((state) => state.wsStatus);
   const userId = useGameStore((state) => state.userId);
 
@@ -51,6 +56,20 @@ export function LobbyView() {
   const [botTier, setBotTier] = useState<BotTier>('rookie');
   const [roomCode, setRoomCode] = useState('');
   const [coldStart, setColdStart] = useState(false);
+  const [queueWaitSec, setQueueWaitSec] = useState(0);
+
+  useEffect(() => {
+    if (!queueStatus) {
+      setQueueWaitSec(0);
+      return;
+    }
+    const updateWait = () => {
+      setQueueWaitSec(Math.max(0, Math.floor((Date.now() - queueStatus.queuedAtMs) / 1000)));
+    };
+    updateWait();
+    const timer = window.setInterval(updateWait, 1000);
+    return () => window.clearInterval(timer);
+  }, [queueStatus]);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('room');
@@ -243,7 +262,69 @@ export function LobbyView() {
         </div>
       </section>
 
-      <section className="shell mt-12 grid gap-6 md:grid-cols-2">
+      <section className="shell mt-12 grid gap-6 md:grid-cols-3">
+        <div className="sheet flex flex-col p-5">
+          <div className="flex items-center gap-2">
+            <Radar size={15} className="text-ink-soft" />
+            <h2 className="display text-[1.2rem]">Auto-match by Elo</h2>
+          </div>
+          <p className="mt-1.5 max-w-[40ch] text-[13px] text-ink-soft">
+            Pair with an active rival near your rating. Window widens gently if nobody is nearby.
+          </p>
+
+          <dl className="mt-5">
+            <div className="ledger-row">
+              <dt className="text-ink-soft">your elo</dt>
+              <dd className="mono">{queueStatus?.elo ?? playerElo ?? STARTING_ELO}</dd>
+            </div>
+            <div className="ledger-row">
+              <dt className="text-ink-soft">range</dt>
+              <dd className="mono">
+                {queueStatus
+                  ? queueStatus.tolerance === null
+                    ? 'any active player'
+                    : `±${queueStatus.tolerance} Elo`
+                  : '±100 Elo → widens'}
+              </dd>
+            </div>
+            <div className="ledger-row">
+              <dt className="text-ink-soft">table</dt>
+              <dd className="mono">
+                {DIFFICULTY_LABELS[queueStatus?.difficulty ?? difficulty]} ·{' '}
+                {queueStatus?.totalRounds ?? totalRounds}r
+              </dd>
+            </div>
+          </dl>
+
+          <div className="mt-auto pt-6">
+            {queueStatus ? (
+              <div className="space-y-2">
+                <div className="mono flex items-center justify-between border border-ultra bg-paper px-3 py-2 text-[11px] text-ultra">
+                  <span className="inline-flex items-center gap-2">
+                    <span className="h-2 w-2 rounded-full bg-ultra animate-pulse" />
+                    matching active rivals…
+                  </span>
+                  <span>{queueWaitSec}s</span>
+                </div>
+                <button type="button" onClick={leaveQueue} className="btn btn-quiet btn-block">
+                  <X size={14} />
+                  Cancel search
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => joinQueue(difficulty, totalRounds)}
+                disabled={!online}
+                className="btn btn-block"
+              >
+                Find Elo match
+                <ArrowRight size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="sheet flex flex-col p-5">
           <div className="flex items-center gap-2">
             <Swords size={15} className="text-ink-soft" />
@@ -271,15 +352,17 @@ export function LobbyView() {
             </div>
           </dl>
 
-          <button
-            type="button"
-            onClick={() => createRoom({ difficulty, totalRounds, mode: 'pvp' })}
-            disabled={!online}
-            className="btn btn-block mt-6"
-          >
-            Create room
-            <ArrowRight size={15} />
-          </button>
+          <div className="mt-auto pt-6">
+            <button
+              type="button"
+              onClick={() => createRoom({ difficulty, totalRounds, mode: 'pvp' })}
+              disabled={!online}
+              className="btn btn-block"
+            >
+              Create room
+              <ArrowRight size={15} />
+            </button>
+          </div>
         </div>
 
         <div className="sheet flex flex-col p-5">
