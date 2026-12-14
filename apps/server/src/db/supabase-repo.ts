@@ -2,6 +2,7 @@ import { BOT_PROFILES, type BotTier, type Difficulty, STARTING_ELO } from '@nume
 import { type SupabaseClient, createClient } from '@supabase/supabase-js';
 import { botMatchElo, pvpElo } from '../engine/elo';
 import { isSupabaseConfigured } from '../env';
+import type { DailyLeaderboardRow, DailySolveInsert, IDailyRepo } from './daily-repo';
 
 export interface LiveProgressInsert {
   id: string;
@@ -64,6 +65,17 @@ export interface ISupabaseRepo {
   recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>>;
 }
 
+function toDailyRow(row: Record<string, unknown>): DailyLeaderboardRow {
+  return {
+    userId: String(row.user_id ?? ''),
+    playerName: String(row.player_name ?? 'Player'),
+    difficulty: (row.difficulty as Difficulty) ?? 'easy',
+    solveMs: Number(row.solve_ms ?? 0),
+    score: Number(row.score ?? 0),
+    solvedAt: String(row.solved_at ?? ''),
+  };
+}
+
 interface PlayerStatsRow {
   id: string;
   player_name: string | null;
@@ -86,7 +98,7 @@ function botEloFromUserId(userId: string): number {
  * All DB access is best-effort: a transient Supabase failure is logged but must
  * never crash an in-memory match.
  */
-export class SupabaseRepo implements ISupabaseRepo {
+export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
   private readonly client: SupabaseClient | null;
   private readonly devMode: boolean;
 
@@ -206,6 +218,97 @@ export class SupabaseRepo implements ISupabaseRepo {
       }
     } catch (error) {
       console.error('[supabase] insertMatchResults threw', error);
+    }
+  }
+
+  async recordDailySolve(row: DailySolveInsert): Promise<void> {
+    if (this.devMode) return;
+    try {
+      const client = this.client as SupabaseClient;
+      const { data, error } = await client
+        .from('daily_solves')
+        .select('solve_ms')
+        .eq('day', row.day)
+        .eq('user_id', row.userId)
+        .eq('difficulty', row.difficulty)
+        .maybeSingle();
+
+      if (error) {
+        console.error('[supabase] recordDailySolve read rejected', error.message);
+        return;
+      }
+
+      const previous = (data as { solve_ms: number | null } | null)?.solve_ms;
+      // Only a faster solve replaces the row; the player keeps the best time.
+      if (typeof previous === 'number' && previous <= row.solveMs) return;
+
+      const { error: upsertError } = await client.from('daily_solves').upsert(
+        {
+          day: row.day,
+          user_id: row.userId,
+          player_name: row.playerName,
+          difficulty: row.difficulty,
+          solve_ms: row.solveMs,
+          score: row.score,
+          solved_at: row.solvedAt,
+        },
+        { onConflict: 'day,user_id,difficulty' },
+      );
+      if (upsertError) {
+        console.error('[supabase] recordDailySolve rejected', upsertError.message);
+      }
+    } catch (error) {
+      console.error('[supabase] recordDailySolve threw', error);
+    }
+  }
+
+  async getDailyLeaderboard(
+    day: string,
+    difficulty: Difficulty,
+    limit: number,
+  ): Promise<DailyLeaderboardRow[]> {
+    if (this.devMode) return [];
+    try {
+      const { data, error } = await (this.client as SupabaseClient)
+        .from('daily_solves')
+        .select('user_id, player_name, difficulty, solve_ms, score, solved_at')
+        .eq('day', day)
+        .eq('difficulty', difficulty)
+        .order('solve_ms', { ascending: true })
+        .order('solved_at', { ascending: true })
+        .limit(limit);
+
+      if (error) {
+        console.error('[supabase] getDailyLeaderboard rejected', error.message);
+        return [];
+      }
+      return ((data ?? []) as Array<Record<string, unknown>>).map(toDailyRow);
+    } catch (error) {
+      console.error('[supabase] getDailyLeaderboard threw', error);
+      return [];
+    }
+  }
+
+  async getDailySolve(
+    day: string,
+    difficulty: Difficulty,
+    userId: string,
+  ): Promise<DailyLeaderboardRow | null> {
+    if (this.devMode) return null;
+    try {
+      const { data, error } = await (this.client as SupabaseClient)
+        .from('daily_solves')
+        .select('user_id, player_name, difficulty, solve_ms, score, solved_at')
+        .eq('day', day)
+        .eq('difficulty', difficulty)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (error || !data) return null;
+      return toDailyRow(data as Record<string, unknown>);
+    } catch (error) {
+      console.warn('[supabase] getDailySolve threw', error);
+      return null;
     }
   }
 

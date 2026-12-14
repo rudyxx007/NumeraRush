@@ -612,3 +612,51 @@
     transform: none;
   }
 }
+
+/* Mobile: roomier targets, no sticky hover, and space for the home bar. */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  html,
+  body {
+    max-width: 100%;
+    /* The decorative WebGPU canvas can round a little wider than the layout
+       viewport; clip it so dialogs stay centred and no side scroll appears. */
+    overflow-x: clip;
+  }
+
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .shell {
+    padding-inline: 1rem;
+  }
+
+  .btn {
+    min-height: 2.75rem;
+  }
+
+  .op-tile {
+    height: 3.25rem;
+  }
+}
+
+@media (hover: none) {
+  .btn:hover:not(:disabled),
+  .tile:hover:not(:disabled),
+  .op-tile:hover:not(:disabled) {
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+}

@@ -210,6 +210,12 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
         case 'LEAVE_QUEUE':
           deps.rooms.leaveQueue(userId);
           break;
+        case 'REQUEST_HINT':
+          deps.rooms.requestHint(userId);
+          break;
+        case 'GET_DAILY':
+          await deps.rooms.sendDailyLeaderboard(userId, message.difficulty);
+          break;
         case 'MAKE_MOVE': {
           const activeRoomCode = state.roomCode ?? deps.rooms.getUserRoomCode(userId);
           if (!activeRoomCode) {

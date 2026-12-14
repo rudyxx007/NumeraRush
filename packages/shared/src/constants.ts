@@ -126,6 +126,14 @@ export const ROUND_COUNTS: readonly (1 | 3 | 5)[] = [1, 3, 5];
 
 export const DEFAULT_PLAYER_NAME = 'Player';
 
+/** How many daily-puzzle rows the server returns. */
+export const DAILY_LEADERBOARD_LIMIT = 10;
+
+/** Modes that pit one human against the clock instead of another player. */
+export function isSoloMode(mode: string): boolean {
+  return mode === 'practice' || mode === 'daily';
+}
+
 /** Server-authoritative round score: base + speed bonus + difficulty bonus. */
 export function roundPoints(
   remainingMs: number,

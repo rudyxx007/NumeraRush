@@ -1,7 +1,16 @@
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
+
+/** The first-run coach marks open on a fresh profile; close them to reach the lobby. */
+async function openLobby(page: Page): Promise<void> {
+  await page.goto('/');
+  const skip = page.getByRole('button', { name: 'Skip' });
+  if (await skip.isVisible().catch(() => false)) {
+    await skip.click();
+  }
+}
 
 test('lobby loads and the socket connects', async ({ page }) => {
-  await page.goto('/');
+  await openLobby(page);
 
   await expect(page.getByText('ws live').first()).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole('button', { name: 'Start bot duel' })).toBeEnabled({
@@ -10,7 +19,7 @@ test('lobby loads and the socket connects', async ({ page }) => {
 });
 
 test('solo bot duel accepts a merge and undoes it', async ({ page }) => {
-  await page.goto('/');
+  await openLobby(page);
 
   const start = page.getByRole('button', { name: 'Start bot duel' });
   await expect(start).toBeEnabled({ timeout: 25_000 });
@@ -35,8 +44,31 @@ test('solo bot duel accepts a merge and undoes it', async ({ page }) => {
   await expect(merges).toContainText('0 / 3');
 });
 
+test('practice mode reveals a verified hint', async ({ page }) => {
+  await openLobby(page);
+
+  const practice = page.getByRole('button', { name: 'Start practice' });
+  await expect(practice).toBeEnabled({ timeout: 25_000 });
+  await practice.click();
+
+  await expect(page.getByRole('heading', { name: 'Practice hints' })).toBeVisible({
+    timeout: 10_000,
+  });
+  await page.getByRole('button', { name: 'Show a hint' }).click();
+  await expect(page.getByText(/^Cards \d and \d: /)).toBeVisible({ timeout: 5_000 });
+});
+
+test('daily puzzle card is offered in the lobby', async ({ page }) => {
+  await openLobby(page);
+
+  await expect(page.getByRole('heading', { name: 'Daily puzzle' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Play today's puzzle/i })).toBeEnabled({
+    timeout: 25_000,
+  });
+});
+
 test('standings drawer opens and closes with Escape', async ({ page }) => {
-  await page.goto('/');
+  await openLobby(page);
 
   await page.getByRole('button', { name: 'Open leaderboard' }).click();
   await expect(page.getByRole('heading', { name: 'Standings' })).toBeVisible();
@@ -52,7 +84,7 @@ test('two active players auto-match by Elo in queue and start a duel', async ({ 
   const pageB = await ctxB.newPage();
 
   try {
-    await Promise.all([pageA.goto('/'), pageB.goto('/')]);
+    await Promise.all([openLobby(pageA), openLobby(pageB)]);
     const matchBtnA = pageA.getByRole('button', { name: 'Find Elo match' });
     const matchBtnB = pageB.getByRole('button', { name: 'Find Elo match' });
     await expect(matchBtnA).toBeEnabled({ timeout: 15_000 });

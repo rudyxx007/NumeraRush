@@ -4,7 +4,8 @@ export type Difficulty = 'easy' | 'medium' | 'hard' | 'scott_wu';
 export type Operator = '+' | '-' | '*' | '/';
 export type BotTier = 'rookie' | 'tactician' | 'grandmaster';
 export type RoomPhase = 'waiting' | 'playing' | 'round_over' | 'match_over';
-export type GameMode = 'pvp' | 'bot';
+export type GameMode = 'pvp' | 'bot' | 'practice' | 'daily';
+export type SoloMode = 'practice' | 'daily';
 export type RoundCount = 1 | 3 | 5;
 
 export interface CardDTO {
@@ -46,7 +47,7 @@ export const DifficultySchema = z.enum(['easy', 'medium', 'hard', 'scott_wu']);
 export const OperatorSchema = z.enum(['+', '-', '*', '/']);
 export const BotTierSchema = z.enum(['rookie', 'tactician', 'grandmaster']);
 export const RoomPhaseSchema = z.enum(['waiting', 'playing', 'round_over', 'match_over']);
-export const GameModeSchema = z.enum(['pvp', 'bot']);
+export const GameModeSchema = z.enum(['pvp', 'bot', 'practice', 'daily']);
 export const RoundCountSchema = z.union([z.literal(1), z.literal(3), z.literal(5)]);
 export const ErrorCodeSchema = z.enum([
   'INVALID_MOVE',
@@ -165,6 +166,15 @@ export const JoinQueueMessageSchema = z.object({
   totalRounds: RoundCountSchema,
 });
 
+export const RequestHintMessageSchema = z.object({
+  type: z.literal('REQUEST_HINT'),
+});
+
+export const GetDailyMessageSchema = z.object({
+  type: z.literal('GET_DAILY'),
+  difficulty: DifficultySchema,
+});
+
 export const LeaveQueueMessageSchema = z.object({
   type: z.literal('LEAVE_QUEUE'),
 });
@@ -187,6 +197,8 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   LeaveRoomMessageSchema,
   JoinQueueMessageSchema,
   LeaveQueueMessageSchema,
+  RequestHintMessageSchema,
+  GetDailyMessageSchema,
   PingMessageSchema,
 ]);
 
@@ -204,6 +216,8 @@ export type RematchMessage = z.infer<typeof RematchMessageSchema>;
 export type LeaveRoomMessage = z.infer<typeof LeaveRoomMessageSchema>;
 export type JoinQueueMessage = z.infer<typeof JoinQueueMessageSchema>;
 export type LeaveQueueMessage = z.infer<typeof LeaveQueueMessageSchema>;
+export type RequestHintMessage = z.infer<typeof RequestHintMessageSchema>;
+export type GetDailyMessage = z.infer<typeof GetDailyMessageSchema>;
 export type PingMessage = z.infer<typeof PingMessageSchema>;
 
 /* ------------------------------------------------------------------ */
@@ -289,6 +303,32 @@ export const QueueStatusMessageSchema = z.object({
   queuedAtMs: z.number().optional(),
 });
 
+export const HintMessageSchema = z.object({
+  type: z.literal('HINT'),
+  roundNumber: z.number().int(),
+  stepNumber: z.number().int(),
+  text: z.string(),
+  cardAId: z.string().nullable(),
+  cardBId: z.string().nullable(),
+  done: z.boolean(),
+});
+
+export const DailyLeaderboardRowSchema = z.object({
+  userId: z.string(),
+  playerName: z.string(),
+  solveMs: z.number().int(),
+  score: z.number().int(),
+  solvedAt: z.string(),
+});
+
+export const DailyStateMessageSchema = z.object({
+  type: z.literal('DAILY_STATE'),
+  day: z.string(),
+  difficulty: DifficultySchema,
+  leaderboard: z.array(DailyLeaderboardRowSchema),
+  yourBestMs: z.number().int().nullable(),
+});
+
 export const PongMessageSchema = z.object({
   type: z.literal('PONG'),
 });
@@ -301,6 +341,8 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   RoundOverMessageSchema,
   MatchOverMessageSchema,
   QueueStatusMessageSchema,
+  HintMessageSchema,
+  DailyStateMessageSchema,
   ErrorMessageSchema,
   PongMessageSchema,
 ]);
@@ -313,5 +355,8 @@ export type OpponentProgressMessage = z.infer<typeof OpponentProgressMessageSche
 export type RoundOverMessage = z.infer<typeof RoundOverMessageSchema>;
 export type MatchOverMessage = z.infer<typeof MatchOverMessageSchema>;
 export type QueueStatusMessage = z.infer<typeof QueueStatusMessageSchema>;
+export type HintMessage = z.infer<typeof HintMessageSchema>;
+export type DailyLeaderboardRow = z.infer<typeof DailyLeaderboardRowSchema>;
+export type DailyStateMessage = z.infer<typeof DailyStateMessageSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 export type PongMessage = z.infer<typeof PongMessageSchema>;

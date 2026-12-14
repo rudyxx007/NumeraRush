@@ -8,6 +8,7 @@ import { LeaderboardDrawer } from './components/LeaderboardDrawer';
 import { LobbyView } from './components/LobbyView';
 import { MatchOverModal } from './components/MatchOverModal';
 import { RoundSummaryModal } from './components/RoundSummaryModal';
+import { TutorialOverlay } from './components/TutorialOverlay';
 import { WaitingRoom } from './components/WaitingRoom';
 import { WarmupRoom } from './components/WarmupRoom';
 import { useServerWake } from './hooks/useServerWake';
@@ -124,6 +125,7 @@ export default function App() {
         {showLeaderboard ? <LeaderboardDrawer /> : null}
         <RoundSummaryModal />
         <MatchOverModal />
+        <TutorialOverlay />
         <ErrorToast />
       </div>
       {wake.show ? (

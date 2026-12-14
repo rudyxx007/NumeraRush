@@ -15,6 +15,7 @@ import {
 import { ArrowRight, Copy, DoorOpen, Hash, Radar, Swords, X } from 'lucide-react';
 import { type CSSProperties, useEffect, useState } from 'react';
 import { useGameStore } from '../store/game-store';
+import { SoloModes } from './SoloModes';
 
 const BOT_NOTES: Record<BotTier, string> = {
   rookie: 'patient, slips sometimes',
@@ -410,6 +411,8 @@ export function LobbyView() {
           </p>
         </div>
       </section>
+
+      <SoloModes difficulty={difficulty} />
 
       <section className="shell mt-14">
         <div className="flex flex-wrap items-end justify-between gap-2 border-t border-ink pt-5">

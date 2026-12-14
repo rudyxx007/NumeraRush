@@ -4,6 +4,7 @@ import { exitRoom } from '../lib/route';
 import { useGameStore } from '../store/game-store';
 import { CardBoard } from './CardBoard';
 import { LiveRacePanel } from './LiveRacePanel';
+import { PracticeHints } from './PracticeHints';
 import { TargetBanner } from './TargetBanner';
 
 export function ArenaView() {
@@ -16,10 +17,15 @@ export function ArenaView() {
   const me = room.players.find((player) => player.userId === userId);
   const bot = room.players.find((player) => player.isBot);
   const opponent = room.players.find((player) => !player.isBot && player.userId !== userId);
-  const opponentName = bot
-    ? BOT_PROFILES[room.botTier ?? 'rookie'].name
-    : (opponent?.playerName ?? 'Opponent');
-  const opponentOnline = bot ? true : Boolean(opponent?.connected);
+  const solo = room.mode === 'practice' || room.mode === 'daily';
+  const opponentName = solo
+    ? room.mode === 'daily'
+      ? 'daily puzzle'
+      : 'practice board'
+    : bot
+      ? BOT_PROFILES[room.botTier ?? 'rookie'].name
+      : (opponent?.playerName ?? 'Opponent');
+  const opponentOnline = solo || bot ? true : Boolean(opponent?.connected);
   const rival = room.players.find((player) => player.userId !== userId);
   const rivalScore = rival?.score ?? 0;
   const rivalMoves = rival?.movesCompleted ?? 0;
@@ -54,10 +60,12 @@ export function ArenaView() {
               <p className="label">you</p>
               <p className="mono mt-1 text-[1.2rem] leading-none font-medium">{me?.score ?? 0}</p>
             </div>
-            <div>
-              <p className="label">rival</p>
-              <p className="mono mt-1 text-[1.2rem] leading-none font-medium">{rivalScore}</p>
-            </div>
+            {!solo && (
+              <div>
+                <p className="label">rival</p>
+                <p className="mono mt-1 text-[1.2rem] leading-none font-medium">{rivalScore}</p>
+              </div>
+            )}
           </div>
           <button type="button" onClick={exitRoom} className="btn btn-quiet px-3 py-1.5 text-xs">
             <LogOut size={13} /> Leave
@@ -74,6 +82,7 @@ export function ArenaView() {
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-6">
           <TargetBanner />
+          <PracticeHints />
           <CardBoard />
         </div>
         <LiveRacePanel />

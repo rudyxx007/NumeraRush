@@ -1,6 +1,9 @@
 import {
   type BotTier,
+  type DailyStateMessage,
   type Difficulty,
+  type GameMode,
+  type HintMessage,
   type MatchOverMessage,
   type Operator,
   ROOM_CODE_LENGTH,
@@ -14,6 +17,7 @@ import {
 import { create } from 'zustand';
 import { WS_URL } from '../lib/server-health';
 import { ensureAccessToken } from '../lib/supabase';
+import { hasSeenTutorial, markTutorialSeen } from '../lib/tutorial';
 import {
   WsClient,
   type WsStatus,
@@ -21,6 +25,7 @@ import {
   saveReconnectSession,
 } from '../lib/ws-client';
 import { useFxStore } from './fx-store';
+import { useSoundStore } from './sound-store';
 
 const PLAYER_NAME_KEY = 'numera-rush:player-name';
 const DEFAULT_PLAYER_NAME = 'Player';
@@ -46,7 +51,7 @@ function persistPlayerName(name: string): void {
 export interface CreateRoomForm {
   difficulty: Difficulty;
   totalRounds: RoundCount;
-  mode: 'pvp' | 'bot';
+  mode: GameMode;
   botTier?: BotTier;
 }
 
@@ -72,6 +77,9 @@ interface GameStore {
   matchOver: MatchOverMessage | null;
   error: { code: string; message: string } | null;
   leaderboardOpen: boolean;
+  hint: HintMessage | null;
+  daily: DailyStateMessage | null;
+  tutorialOpen: boolean;
 
   connect: () => void;
   setPlayerName: (name: string) => void;
@@ -82,6 +90,10 @@ interface GameStore {
   dismissError: () => void;
   dismissRoundSummary: () => void;
   dismissMatchOver: () => void;
+  requestHint: () => void;
+  fetchDaily: (difficulty: Difficulty) => void;
+  openTutorial: () => void;
+  closeTutorial: () => void;
   createRoom: (form: CreateRoomForm) => void;
   joinRoom: (roomCode: string) => void;
   joinQueue: (difficulty: Difficulty, totalRounds: RoundCount) => void;
@@ -120,6 +132,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
         break;
 
+      case 'HINT':
+        set({ hint: message });
+        break;
+
+      case 'DAILY_STATE':
+        set({ daily: message });
+        break;
+
       case 'ROOM_STATE': {
         saveReconnectSession({
           roomCode: message.roomCode,
@@ -137,6 +157,7 @@ export const useGameStore = create<GameStore>((set, get) => {
               ? state.selectedCardId
               : null,
           selectedOperator: null,
+          hint: null,
           error: null,
           ...(message.phase === 'waiting' || message.phase === 'playing'
             ? { roundSummary: null, matchOver: null }
@@ -160,7 +181,10 @@ export const useGameStore = create<GameStore>((set, get) => {
               }
             : {},
         );
-        if (merged) useFxStore.getState().triggerPulse('merge');
+        if (merged) {
+          useFxStore.getState().triggerPulse('merge');
+          useSoundStore.getState().play('merge');
+        }
         break;
       }
 
@@ -184,9 +208,11 @@ export const useGameStore = create<GameStore>((set, get) => {
       case 'ROUND_OVER':
         if (message.winnerUserId !== null) {
           useFxStore.getState().triggerPulse('solve');
+          if (message.winnerUserId === get().userId) useSoundStore.getState().play('solve');
         }
         set((state) => ({
           roundSummary: message,
+          hint: null,
           deadlineLocalMs: null,
           selectedCardId: null,
           selectedOperator: null,
@@ -210,9 +236,13 @@ export const useGameStore = create<GameStore>((set, get) => {
           const selfStanding = state.userId
             ? message.standings.find((standing) => standing.userId === state.userId)
             : undefined;
+          useSoundStore
+            .getState()
+            .play(selfStanding && message.winnerUserId === state.userId ? 'win' : 'lose');
           return {
             matchOver: message,
             roundSummary: null,
+            hint: null,
             selectedCardId: null,
             selectedOperator: null,
             deadlineLocalMs: null,
@@ -255,6 +285,9 @@ export const useGameStore = create<GameStore>((set, get) => {
     matchOver: null,
     error: null,
     leaderboardOpen: false,
+    hint: null,
+    daily: null,
+    tutorialOpen: !hasSeenTutorial(),
 
     connect: () => {
       if (client) {
@@ -337,6 +370,22 @@ export const useGameStore = create<GameStore>((set, get) => {
     dismissRoundSummary: () => set({ roundSummary: null }),
     dismissMatchOver: () => set({ matchOver: null }),
 
+    requestHint: () => {
+      const sent = client?.send({ type: 'REQUEST_HINT' });
+      if (!sent) disconnectNotice('Connection lost — the hint was not sent. Reconnecting…');
+    },
+
+    fetchDaily: (difficulty) => {
+      client?.send({ type: 'GET_DAILY', difficulty });
+    },
+
+    openTutorial: () => set({ tutorialOpen: true }),
+
+    closeTutorial: () => {
+      markTutorialSeen();
+      set({ tutorialOpen: false });
+    },
+
     createRoom: (form) => {
       set({ queueStatus: null });
       const sent = client?.send({
@@ -416,6 +465,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         deadlineLocalMs: null,
         roundSummary: null,
         matchOver: null,
+        hint: null,
         selectedCardId: null,
         selectedOperator: null,
       });

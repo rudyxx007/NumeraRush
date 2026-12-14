@@ -1,6 +1,7 @@
 import {
   BOT_PROFILES,
   type BotTier,
+  DAILY_LEADERBOARD_LIMIT,
   DIFFICULTIES,
   type Difficulty,
   type ErrorCode,
@@ -26,8 +27,11 @@ import {
   roundPoints,
 } from '@numera/shared';
 import { customAlphabet, nanoid } from 'nanoid';
+import type { IDailyRepo } from '../db/daily-repo';
 import type { ISupabaseRepo, LiveProgressInsert, MatchResultInsert } from '../db/supabase-repo';
 import { type BotAction, startBotRunner } from '../engine/bot-runner';
+import { dailyPuzzle, dayKey } from '../engine/daily';
+import { nextHintStep } from '../engine/hints';
 import { type QueueCandidate, queueTolerance, selectMatchPairs } from '../engine/matchmaking';
 import { type GeneratedPuzzle, generatePuzzle } from '../engine/puzzle-generator';
 import {
@@ -67,6 +71,7 @@ interface QueueEntry extends QueueCandidate {
 
 export interface RoomManagerOptions {
   repo?: ISupabaseRepo;
+  dailyRepo?: IDailyRepo;
   now?: () => number;
   random?: () => number;
   puzzleFactory?: (difficulty: Difficulty) => GeneratedPuzzle;
@@ -93,7 +98,9 @@ export class RoomManager {
   private readonly rooms = new Map<string, RoomRuntime>();
   private readonly queue = new Map<string, QueueEntry>();
   private queueTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly sockets = new Map<string, SocketSink | null>();
   private readonly repo: ISupabaseRepo | undefined;
+  private readonly dailyRepo: IDailyRepo | undefined;
   private readonly now: () => number;
   private readonly random: () => number;
   private readonly puzzleFactory: (difficulty: Difficulty) => GeneratedPuzzle;
@@ -105,6 +112,7 @@ export class RoomManager {
   constructor(options: RoomManagerOptions = {}) {
     const random = options.random ?? Math.random;
     this.repo = options.repo;
+    this.dailyRepo = options.dailyRepo;
     this.now = options.now ?? (() => Date.now());
     this.random = random;
     this.puzzleFactory =
@@ -145,12 +153,14 @@ export class RoomManager {
     this.detachExisting(identity.userId);
 
     const timestamp = this.now();
+    const solo = input.mode === 'practice' || input.mode === 'daily';
     const room: RoomRuntime = {
       code: this.nextRoomCode(),
       mode: input.mode,
       botTier: input.mode === 'bot' ? (input.botTier ?? 'rookie') : null,
       difficulty: input.difficulty,
-      totalRounds: input.totalRounds,
+      // A solo round always runs once; the board, not a scoreboard, is the test.
+      totalRounds: solo ? 1 : input.totalRounds,
       currentRound: 0,
       phase: 'waiting',
       players: new Map(),
@@ -163,7 +173,8 @@ export class RoomManager {
     };
     this.rooms.set(room.code, room);
 
-    const host = this.createHumanPlayer(identity, input.mode === 'bot');
+    this.sockets.set(identity.userId, identity.socket);
+    const host = this.createHumanPlayer(identity, solo || input.mode === 'bot');
     room.players.set(host.userId, host);
 
     if (input.mode === 'bot') {
@@ -172,7 +183,7 @@ export class RoomManager {
     }
 
     this.broadcastRoomState(room);
-    if (input.mode === 'bot') {
+    if (input.mode === 'bot' || solo) {
       this.startRound(room, 1);
     } else {
       this.persistProgress(room);
@@ -208,6 +219,7 @@ export class RoomManager {
     this.leaveQueue(identity.userId, true);
     this.detachExisting(identity.userId);
 
+    this.sockets.set(identity.userId, identity.socket);
     const player = this.createHumanPlayer(identity, false);
     room.players.set(player.userId, player);
     this.touch(room);
@@ -253,6 +265,7 @@ export class RoomManager {
   joinQueue(identity: PlayerIdentity & { elo: number }, input: JoinQueueInput): RoomRuntime | null {
     this.detachExisting(identity.userId);
     this.queue.delete(identity.userId);
+    this.sockets.set(identity.userId, identity.socket);
 
     const timestamp = this.now();
     const initialTolerance = queueTolerance(0);
@@ -516,6 +529,90 @@ export class RoomManager {
     this.persistProgress(room);
   }
 
+  /** Practice-only: reveal the next verified move that still fits this board. */
+  requestHint(userId: string): void {
+    const room = this.findRoomByUser(userId);
+    const player = room?.players.get(userId);
+    if (!room || !player) return;
+
+    if (room.mode !== 'practice') {
+      this.sendError(player, 'INVALID_MOVE', 'Hints are only available in practice rounds');
+      return;
+    }
+
+    const round = room.round;
+    if (room.phase !== 'playing' || !round) {
+      this.sendError(player, 'STALE_ROUND', 'This round is not open for hints');
+      return;
+    }
+
+    const hint = nextHintStep(round.puzzle.botMovePlan, player.board.cards);
+    this.sendTo(player.socket, {
+      type: 'HINT',
+      roundNumber: round.roundNumber,
+      stepNumber: hint?.stepNumber ?? 0,
+      text: hint
+        ? hint.text
+        : 'This board no longer matches the sample path. Reset the board to follow the hints.',
+      cardAId: hint?.cardAId ?? null,
+      cardBId: hint?.cardBId ?? null,
+      done: hint === null,
+    });
+  }
+
+  /** Sends the caller today's fastest solves for one tier. */
+  async sendDailyLeaderboard(userId: string, difficulty: Difficulty): Promise<void> {
+    const socket = this.sockets.get(userId) ?? null;
+    if (!socket) return;
+
+    const day = dayKey(this.now());
+    const [rows, mine] = this.dailyRepo
+      ? await Promise.all([
+          this.dailyRepo.getDailyLeaderboard(day, difficulty, DAILY_LEADERBOARD_LIMIT),
+          this.dailyRepo.getDailySolve(day, difficulty, userId),
+        ])
+      : [[], null];
+
+    this.sendTo(socket, {
+      type: 'DAILY_STATE',
+      day,
+      difficulty,
+      leaderboard: rows.map((row) => ({
+        userId: row.userId,
+        playerName: row.playerName,
+        solveMs: row.solveMs,
+        score: row.score,
+        solvedAt: row.solvedAt,
+      })),
+      yourBestMs: mine?.solveMs ?? null,
+    });
+  }
+
+  private async recordDailySolve(
+    userId: string,
+    playerName: string,
+    difficulty: Difficulty,
+    solveMs: number,
+    score: number,
+  ): Promise<void> {
+    const repo = this.dailyRepo;
+    if (!repo) return;
+    try {
+      await repo.recordDailySolve({
+        day: dayKey(this.now()),
+        userId,
+        playerName,
+        difficulty,
+        solveMs,
+        score,
+        solvedAt: new Date(this.now()).toISOString(),
+      });
+    } catch (error) {
+      console.error('[rooms] recordDailySolve failed', error);
+    }
+    await this.sendDailyLeaderboard(userId, difficulty);
+  }
+
   rematch(userId: string): void {
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
@@ -544,7 +641,7 @@ export class RoomManager {
     this.broadcastRoomState(room);
     this.persistProgress(room);
 
-    if (room.mode === 'bot') {
+    if (room.mode === 'bot' || room.mode === 'practice' || room.mode === 'daily') {
       this.startRound(room, 1);
     } else {
       this.maybeStartPvp(room);
@@ -555,6 +652,8 @@ export class RoomManager {
     const room = this.findRoomByUser(userId);
     const player = room?.players.get(userId);
     if (!room || !player) return;
+
+    this.sockets.delete(userId);
 
     if (player.graceTimer) {
       clearTimeout(player.graceTimer);
@@ -579,6 +678,7 @@ export class RoomManager {
     }
 
     room.players.delete(userId);
+    this.sockets.delete(userId);
     this.touch(room);
 
     if (this.humanCount(room) === 0) {
@@ -606,6 +706,7 @@ export class RoomManager {
 
     player.connected = false;
     player.socket = null;
+    this.sockets.delete(userId);
     this.touch(room);
 
     if (room.phase === 'waiting') {
@@ -723,6 +824,7 @@ export class RoomManager {
     }
     player.socket = socket;
     player.connected = socket !== null;
+    this.sockets.set(player.userId, socket);
     this.touch(room);
     this.sendRoomState(room, player);
     this.broadcastRoomState(room, player.userId);
@@ -751,7 +853,10 @@ export class RoomManager {
   }
 
   private startRound(room: RoomRuntime, roundNumber: number): void {
-    const puzzle = this.puzzleFactory(room.difficulty);
+    const puzzle =
+      room.mode === 'daily'
+        ? dailyPuzzle(dayKey(this.now()), room.difficulty)
+        : this.puzzleFactory(room.difficulty);
     const preset = DIFFICULTIES[room.difficulty];
     const startedAtMs = this.now();
 
@@ -921,6 +1026,17 @@ export class RoomManager {
       winningExpr,
     });
     this.persistProgress(room);
+
+    if (room.mode === 'daily' && !player.isBot) {
+      void this.recordDailySolve(
+        player.userId,
+        player.playerName,
+        room.difficulty,
+        Math.max(0, timestamp - round.startedAtMs),
+        points,
+      );
+    }
+
     this.scheduleTransition(room);
   }
 
@@ -998,9 +1114,17 @@ export class RoomManager {
       winnerUserId = winner ? winner.userId : null;
     }
     const matchId = this.matchIdFactory();
+    const solo = room.mode === 'practice' || room.mode === 'daily';
 
     let eloMap: Record<string, { eloBefore: number; eloAfter: number }> = {};
-    if (this.repo) {
+    if (this.repo && solo) {
+      // A solo round never moves the rating: show the player their current one.
+      const human = standingsBase.find((standing) => !standing.isBot);
+      if (human) {
+        const elo = await this.repo.getPlayerElo(human.userId);
+        eloMap[human.userId] = { eloBefore: elo, eloAfter: elo };
+      }
+    } else if (this.repo) {
       try {
         eloMap = await this.repo.recordMatchElo({
           matchId,
@@ -1031,7 +1155,7 @@ export class RoomManager {
     this.broadcast(room, message);
     this.persistProgress(room);
 
-    if (this.repo) {
+    if (this.repo && !solo) {
       const playedAt = new Date(this.now()).toISOString();
       const rows: MatchResultInsert[] = standings.map((standing) => ({
         match_id: matchId,

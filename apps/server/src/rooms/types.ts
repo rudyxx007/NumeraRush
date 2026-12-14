@@ -1,4 +1,4 @@
-import type { BotTier, Difficulty, RoomPhase } from '@numera/shared';
+import type { BotTier, Difficulty, GameMode, RoomPhase } from '@numera/shared';
 import type { GeneratedPuzzle } from '../engine/puzzle-generator';
 import type { PlayerBoardState } from '../engine/rule-engine';
 
@@ -38,7 +38,7 @@ export interface RoundRuntime {
 
 export interface RoomRuntime {
   code: string;
-  mode: 'pvp' | 'bot';
+  mode: GameMode;
   botTier: BotTier | null;
   difficulty: Difficulty;
   totalRounds: number;

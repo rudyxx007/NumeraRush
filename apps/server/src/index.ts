@@ -20,7 +20,7 @@ const repo = new SupabaseRepo({
   url: env.SUPABASE_URL,
   secretKey: env.SUPABASE_SECRET_KEY,
 });
-const rooms = new RoomManager({ repo });
+const rooms = new RoomManager({ repo, dailyRepo: repo });
 const allowedOrigins = parseAllowedOrigins(env.CORS_ORIGIN);
 
 // Rows orphaned by a crash or a Render restart are unreadable anyway; clear them.

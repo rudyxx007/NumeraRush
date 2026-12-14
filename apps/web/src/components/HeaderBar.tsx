@@ -1,10 +1,20 @@
 import { useStatus } from '@powersync/react';
-import { ArrowLeft, Check, Pencil, Sparkles, Trophy } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  HelpCircle,
+  Pencil,
+  Sparkles,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { exitRoom } from '../lib/route';
 import { FX_VARIANTS, useFxStore } from '../store/fx-store';
 import { useGameStore } from '../store/game-store';
+import { useSoundStore } from '../store/sound-store';
 
 function Readout({
   tone,
@@ -31,7 +41,10 @@ export function HeaderBar() {
   const setPlayerName = useGameStore((state) => state.setPlayerName);
   const wsStatus = useGameStore((state) => state.wsStatus);
   const toggleLeaderboard = useGameStore((state) => state.toggleLeaderboard);
+  const openTutorial = useGameStore((state) => state.openTutorial);
   const inRoom = useGameStore((state) => state.room !== null);
+  const muted = useSoundStore((state) => state.muted);
+  const toggleMuted = useSoundStore((state) => state.toggleMuted);
   const fxVariant = useFxStore((state) => state.variant);
   const cycleFx = useFxStore((state) => state.cycleVariant);
   const gpuSupported = useFxStore((state) => state.gpuSupported);
@@ -97,7 +110,10 @@ export function HeaderBar() {
           </div>
         </div>
 
-        <nav aria-label="Main navigation" className="ml-auto flex items-center gap-3 sm:gap-5">
+        <nav
+          aria-label="Main navigation"
+          className="ml-auto flex items-center gap-1.5 sm:gap-3 lg:gap-5"
+        >
           <div className="hidden items-center gap-3 lg:flex">
             <Readout tone={wsTone}>ws {wsLabel}</Readout>
             <Readout tone={syncTone} title={syncTitle}>
@@ -142,7 +158,7 @@ export function HeaderBar() {
               }}
               className="group flex items-center gap-1.5 border-b border-transparent py-1 text-[13px] font-medium text-ink transition hover:border-ink"
             >
-              <span className="max-w-[8rem] truncate">{playerName}</span>
+              <span className="max-w-[5.5rem] truncate sm:max-w-[8rem]">{playerName}</span>
               <Pencil size={11} className="text-ink-faint transition group-hover:text-ink" />
             </button>
           )}
@@ -150,7 +166,7 @@ export function HeaderBar() {
           <button
             type="button"
             onClick={cycleFx}
-            className="btn btn-quiet px-2.5 py-1.5"
+            className="btn btn-quiet hidden px-2.5 py-1.5 sm:inline-flex"
             aria-label={`WebGPU scene: ${fxLabel}. Switch to the next scene`}
             title={
               gpuSupported
@@ -160,6 +176,28 @@ export function HeaderBar() {
           >
             <Sparkles size={14} />
             <span className="hidden md:inline">{fxLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleMuted}
+            className="btn btn-quiet px-2.5 py-1.5"
+            aria-label={muted ? 'Turn sound on' : 'Turn sound off'}
+            title={muted ? 'Sound and haptics are off' : 'Sound and haptics are on'}
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+            <span className="hidden md:inline">{muted ? 'Muted' : 'Sound'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openTutorial}
+            className="btn btn-quiet px-2.5 py-1.5"
+            aria-label="How to play"
+            title="How to play"
+          >
+            <HelpCircle size={14} />
+            <span className="hidden md:inline">How to play</span>
           </button>
 
           <button

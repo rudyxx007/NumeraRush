@@ -207,21 +207,23 @@ live_verification:
     projects: 1 # "My project"
     services: 1 # NumeraRush, free web service, Singapore
   supabase:
-    schema: reported-done # owner applied 001_init.sql; the connected Supabase account has no NumeraRush project to inspect
+    schema: done # owner applied 001_init.sql (incl. record_match_elo_tx) to the live project
 
 decisions:
   - id: keep-warm
     choice: Keep the single free Render instance warm with an external uptime monitor
     why: The workspace holds one project and one free web service, so an always-on month costs at most 744 instance hours against the 750-hour allowance. That leaves about six hours of headroom; a second always-on free service would not fit, and exhausting the pool suspends every free service until the next month.
     caveat: The monitor must be created in the owner's uptime-service account; a missed ping only costs one cold start, which the warm-up table covers.
-    monitor: UptimeRobot free plan, HTTP(s) GET https://numerarush.onrender.com/healthz every 5 minutes (status pending-owner-setup)
+    monitor: UptimeRobot free plan, HTTP(s) GET https://numerarush.onrender.com/healthz every 5 minutes (status done, owner confirmed)
     removed: .github/workflows/keep-warm.yml # GitHub never emitted a scheduled run; an external monitor makes it redundant
 
 pending_user_actions:
   - id: showcase
     title: Replace the README demo placeholder
+    status: done
     steps:
       - Record a 10-15s gameplay clip (lobby -> bot duel -> merge -> standings).
       - Upload it (GitHub attachment, Vercel-hosted mp4, or a GIF).
       - Replace the line "> Demo link and screen recording are added after..." in README.md
         with the live Vercel URL and the recording.
+    done: demo clip embedded in README.md plus the live demo link (commit 796b4e0)

@@ -47,72 +47,40 @@ flowchart LR
 - **Server-side bots through the real pipeline.** Bots execute the same verified move plan through the same room manager, timers, Supabase writes, and Elo path as humans — including reversible detours and paced delays.
 - **Anonymous auth, read-only clients.** Supabase anonymous sign-ins issue the JWT used for both WebSocket auth and PowerSync client auth. Clients only hold the publishable key and have SELECT-only RLS policies; the secret key (service role) never leaves the server.
 
-## Quickstart
+## How to play
 
-Requirements: Node.js 22+, pnpm 9.
+A round deals the same cards to both players, plus one target number. You reach the target by merging cards:
 
-```bash
-pnpm install
-```
+1. Pick a card.
+2. Pick an operator: `+`, `−`, `×` or `÷`.
+3. Pick a second card. The two merge into one new card.
 
-Create the env files from the templates:
+You must use **every card** and land **exactly** on the target. No rounding, no leftovers. Pick the first card and the operator again to undo a merge. Reset the board and start the deal again at any time. The first player to hit the target wins the round. The faster solve scores more.
 
-```bash
-cp apps/server/.env.example apps/server/.env
-cp apps/web/.env.example apps/web/.env
-```
+Cards are exact fractions, not decimals. A chain like `8 ÷ (3 − 8/3)` is exactly `24`, so a solve that looks only nearly right is wrong.
 
-Server (`apps/server/.env`):
+## Game modes
 
-| Variable | Purpose |
+| Mode | What it does |
 | --- | --- |
-| `PORT` | HTTP/WS port (default `4000`) |
-| `CORS_ORIGIN` | Allowed browser origin (default `http://localhost:5173`) |
-| `SUPABASE_URL` | Supabase project URL |
-| `SUPABASE_SECRET_KEY` | Secret key (service-role) used for authoritative writes |
+| **Ranked match** | Find an active player near your Elo. The search window starts at ±100 Elo and widens every 4 seconds; after 24 seconds it accepts any active player. |
+| **Bot duel** | Play at once against Rookie (1000), Tactician (1300) or Grandmaster (1650). Bots solve through the same server pipeline as a human, with human-like delays. |
+| **Private duel** | Create a room, share the six-character code or the invite link, and start when both players are ready. |
 
-Web (`apps/web/.env`):
+Choose a table before you start: **Easy** (4 cards, 60 s), **Medium** (5 cards, 75 s), **Hard** (6 cards, 90 s) or **Scott Wu** (7 cards, 120 s). Play 1, 3 or 5 rounds.
 
-| Variable | Purpose |
-| --- | --- |
-| `VITE_WS_URL` | `ws://localhost:4000/ws` locally |
-| `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | Public publishable key |
-| `VITE_POWERSYNC_URL` | PowerSync instance URL |
+## Scoring and rating
 
-Run both apps:
+- **Round points** = 1000 base + up to 1000 for speed left on the clock + a difficulty bonus (0 / 250 / 500 / 1000).
+- **Match** goes to the player with more round points. Final rounds never offer another round.
+- **Elo** starts at 1200, uses K = 32, and only the server writes it. A bot result moves your rating by at most 16 points, so bots cannot be farmed.
+- **Standings** show every player's rating, and your row is highlighted.
 
-```bash
-pnpm dev          # server :4000 + web :5173
-pnpm test         # Vitest: shared math + server engine/room integration
-pnpm typecheck
-pnpm check        # Biome lint + format
-pnpm build
-```
+## Built for a slow network
 
-Docker:
-
-```bash
-docker compose up --build
-```
-
-## Cloud setup
-
-1. **Supabase:** create a project, enable **Auth → Providers → Anonymous Sign-Ins**, then run `infra/supabase/001_init.sql` in the SQL editor. Copy the project URL, publishable key, secret key, and the direct Postgres URI.
-2. **PowerSync:** create an instance against the Supabase direct URI, enable **Use Supabase Auth** under Client Auth, and deploy the sync streams in `infra/powersync/sync-config.yaml`.
-3. **Deploy the server:** build `apps/server/Dockerfile` on Render/Fly.io (or any Node 22 host) with `PORT`, `HOST=0.0.0.0`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`. Check `GET /healthz`.
-4. **Deploy the web app:** Vercel with root `apps/web` and build command `pnpm --filter @numera/web build`, output `dist`, plus the four `VITE_*` variables above (`VITE_WS_URL=wss://<server>/ws`).
-
-## Repository layout
-
-```
-packages/shared      Exact rational engine, protocol schemas, difficulty constants
-apps/server          Fastify WS server, room manager, puzzle generator, Supabase repo, bots
-apps/web             React SPA, Zustand UI store, PowerSync replica, competitive UI
-infra/               Supabase SQL and PowerSync sync streams
-```
-
-Engineering guardrails live in [`AGENTS.md`](./AGENTS.md).
+- **Reconnects are safe.** A dropped player has a 30-second grace window and rejoins the same match with the same score.
+- **A sleeping server is not a wall.** The free backend sleeps when idle, so the page shows a practice merge on the real board while the instance wakes up.
+- **Progress never polls.** The race bars and the Standings drawer read from an embedded SQLite copy in your browser.
 
 ## License
 

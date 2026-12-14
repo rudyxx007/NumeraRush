@@ -4,6 +4,10 @@ const TARGET_URL = process.env.DEMO_BASE_URL ?? 'https://numera-rush.vercel.app'
 
 test('NumeraRush README showcase demo flow', async ({ page }) => {
   await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded' });
+  const skipTutorial = page.getByRole('button', { name: 'Skip' });
+  if (await skipTutorial.isVisible({ timeout: 3_000 }).catch(() => false)) {
+    await skipTutorial.click();
+  }
   await expect(page.getByText('ws live')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('sqlite synced')).toBeVisible({ timeout: 30_000 });
 
