@@ -42,8 +42,9 @@ export function CardBoard() {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
 
       const state = useGameStore.getState();
-      // Shortcuts must not act behind an open modal or drawer.
-      if (state.leaderboardOpen || state.roundSummary !== null || state.matchOver !== null) return;
+      // Shortcuts must not act behind an open modal, drawer or help panel.
+      if (state.leaderboardOpen || state.helpOpen) return;
+      if (state.roundSummary !== null || state.matchOver !== null) return;
       const currentRoom = state.room;
       if (!currentRoom || currentRoom.phase !== 'playing') return;
 
@@ -93,13 +94,19 @@ export function CardBoard() {
     <section className="sheet">
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink px-5 py-4">
         <h2 className="display text-[1.25rem]">Your board</h2>
-        <span className="mono text-[11px] text-ink-soft">
-          <span className="font-medium text-ink">{room.movesCompleted}</span> / {room.movesRequired}{' '}
-          merges
+        <span className="mono text-[11px] text-ink-soft" aria-live="polite">
+          <span className="font-medium text-ink">{room.movesCompleted}</span> /{' '}
+          {room.movesRequired > 0 ? room.movesRequired : '—'} merges
         </span>
       </div>
 
       <div className="px-5 py-5">
+        <p className="sr-only" aria-live="polite">
+          {room.phase === 'playing'
+            ? `${room.cards.length} cards left, ${Math.max(0, room.movesRequired - room.movesCompleted)} merges to go`
+            : ''}
+        </p>
+
         <div className={`grid grid-cols-2 gap-2 ${columnClass}`}>
           {room.cards.map((card, index) => (
             <button

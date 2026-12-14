@@ -7,14 +7,25 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { ISupabaseRepo } from '../db/supabase-repo';
 import { env } from '../env';
+import { reportError } from '../observability';
 import type { RoomManager } from '../rooms/room-manager';
 import type { SocketSink } from '../rooms/types';
+import { SlidingWindowLimiter } from './rate-limit';
 
 const RATE_LIMIT_MAX_MESSAGES = 30;
 const RATE_LIMIT_WINDOW_MS = 1000;
 const RATE_LIMIT_MAX_STRIKES = 3;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_CONNECTIONS_PER_IP = 20;
+
+// Anonymous play is open by design, so the cheap-to-spam actions get a budget.
+// Room creation: 6 per minute per player, 12 per minute per address.
+// Hints and daily reads: 20 per minute per player.
+const ROOM_LIMIT_USER = { limit: 6, windowMs: 60_000 };
+const ROOM_LIMIT_IP = { limit: 12, windowMs: 60_000 };
+const HINT_LIMIT_USER = { limit: 20, windowMs: 60_000 };
+const DAILY_LIMIT_USER = { limit: 20, windowMs: 60_000 };
+const REPLAY_LIMIT_USER = { limit: 20, windowMs: 60_000 };
 
 interface ConnectionState {
   userId: string | null;
@@ -33,6 +44,7 @@ export interface WsHandlerDeps {
 
 export interface WsMetrics {
   readonly activeConnections: number;
+  closeAll(code: number, reason: string): void;
 }
 
 /**
@@ -44,7 +56,15 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
   const authTimeoutMs = deps.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
   const maxConnectionsPerIp = deps.maxConnectionsPerIp ?? DEFAULT_MAX_CONNECTIONS_PER_IP;
   const connectionsByIp = new Map<string, number>();
+  const openSockets = new Set<{ close(code?: number, reason?: string): void }>();
   let totalConnections = 0;
+
+  const now = () => Date.now();
+  const roomByUser = new SlidingWindowLimiter({ ...ROOM_LIMIT_USER, now });
+  const roomByIp = new SlidingWindowLimiter({ ...ROOM_LIMIT_IP, now });
+  const hintsByUser = new SlidingWindowLimiter({ ...HINT_LIMIT_USER, now });
+  const dailyByUser = new SlidingWindowLimiter({ ...DAILY_LIMIT_USER, now });
+  const replaysByUser = new SlidingWindowLimiter({ ...REPLAY_LIMIT_USER, now });
 
   app.get('/ws', { websocket: true }, (socket, request) => {
     const origin = request.headers.origin;
@@ -67,6 +87,7 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
     }
     connectionsByIp.set(clientIp, (connectionsByIp.get(clientIp) ?? 0) + 1);
     totalConnections += 1;
+    openSockets.add(socket);
 
     const state: ConnectionState = {
       userId: null,
@@ -87,7 +108,22 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
     };
 
     const send = (message: ServerMessage): void => sink.send(JSON.stringify(message));
-    const fail = (code: ErrorCode, message: string): void => send({ type: 'ERROR', code, message });
+    const fail = (code: ErrorCode, message: string, retryAfterMs?: number): void =>
+      send(
+        retryAfterMs === undefined
+          ? { type: 'ERROR', code, message }
+          : { type: 'ERROR', code, message, retryAfterMs },
+      );
+
+    /** Answer with RATE_LIMITED when the action is over budget. */
+    const allowed = (limiter: SlidingWindowLimiter, key: string, what: string): boolean => {
+      const decision = limiter.check(key);
+      if (decision.allowed) return true;
+      // The client shows a live countdown, so the wait is explicit and the
+      // player knows exactly when the action unlocks again.
+      fail('RATE_LIMITED', `Slow down — too many ${what} requests.`, decision.retryAfterMs);
+      return false;
+    };
 
     // Sliding window: 30 messages per second, and three consecutive breaches
     // close the connection outright.
@@ -156,6 +192,8 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
 
       switch (message.type) {
         case 'CREATE_ROOM': {
+          if (!allowed(roomByUser, userId, 'room creation')) break;
+          if (!allowed(roomByIp, clientIp, 'room creation from this network')) break;
           const room = deps.rooms.createRoom(
             { userId, playerName: state.playerName, socket: sink },
             {
@@ -211,10 +249,17 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
           deps.rooms.leaveQueue(userId);
           break;
         case 'REQUEST_HINT':
-          deps.rooms.requestHint(userId);
+          if (allowed(hintsByUser, userId, 'hint')) deps.rooms.requestHint(userId);
           break;
         case 'GET_DAILY':
-          await deps.rooms.sendDailyLeaderboard(userId, message.difficulty);
+          if (allowed(dailyByUser, userId, 'daily leaderboard')) {
+            await deps.rooms.sendDailyLeaderboard(userId, message.difficulty);
+          }
+          break;
+        case 'GET_REPLAY':
+          if (allowed(replaysByUser, userId, 'replay')) {
+            await deps.rooms.sendReplay(userId, message.matchId);
+          }
           break;
         case 'MAKE_MOVE': {
           const activeRoomCode = state.roomCode ?? deps.rooms.getUserRoomCode(userId);
@@ -254,12 +299,17 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
       queue = queue
         .then(() => handleMessage(raw))
         .catch((error: unknown) => {
-          console.error('[ws] message handler failed', error);
+          reportError(error, { area: 'ws', operation: 'message' });
         });
+    });
+
+    socket.on('error', (error: unknown) => {
+      reportError(error, { area: 'ws', operation: 'socket_error' });
     });
 
     socket.on('close', () => {
       clearTimeout(authTimer);
+      openSockets.delete(socket);
       const remaining = (connectionsByIp.get(clientIp) ?? 1) - 1;
       if (remaining <= 0) {
         connectionsByIp.delete(clientIp);
@@ -277,6 +327,16 @@ export function registerWsHandler(app: FastifyInstance, deps: WsHandlerDeps): Ws
   return {
     get activeConnections(): number {
       return totalConnections;
+    },
+    closeAll(code: number, reason: string): void {
+      for (const socket of openSockets) {
+        try {
+          socket.close(code, reason);
+        } catch {
+          // The socket may already be closing; nothing to do.
+        }
+      }
+      openSockets.clear();
     },
   };
 }

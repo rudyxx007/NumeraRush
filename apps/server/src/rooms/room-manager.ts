@@ -1,6 +1,7 @@
 import {
   BOT_PROFILES,
   type BotTier,
+  type CardDTO,
   DAILY_LEADERBOARD_LIMIT,
   DIFFICULTIES,
   type Difficulty,
@@ -10,6 +11,7 @@ import {
   LIVE_PROGRESS_CLEANUP_MS,
   MAX_PLAYERS,
   type MakeMoveMessage,
+  type MatchReplayDTO,
   type MatchStandingDTO,
   type Operator,
   RECONNECT_GRACE_MS,
@@ -45,6 +47,10 @@ import type { PlayerRuntime, RoomRuntime, RoundRuntime, SocketSink } from './typ
 
 const roomCodeAlphabet = customAlphabet(ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH);
 const MAX_ACTIVE_ROOMS = 500;
+// The replay is a convenience, not an audit log: cap its size so one very long
+// round cannot grow a room without bound.
+const MAX_REPLAY_ROUNDS = 5;
+const MAX_REPLAY_MOVES_PER_ROUND = 60;
 
 export interface PlayerIdentity {
   userId: string;
@@ -97,6 +103,9 @@ interface MoveInput {
 export class RoomManager {
   private readonly rooms = new Map<string, RoomRuntime>();
   private readonly queue = new Map<string, QueueEntry>();
+  // Recent replays, newest kept. A dev server has no database, and on a real
+  // one this answers instantly and survives a slow Supabase read.
+  private readonly replayCache = new Map<string, MatchReplayDTO>();
   private queueTimer: ReturnType<typeof setInterval> | null = null;
   private readonly sockets = new Map<string, SocketSink | null>();
   private readonly repo: ISupabaseRepo | undefined;
@@ -165,6 +174,9 @@ export class RoomManager {
       phase: 'waiting',
       players: new Map(),
       round: null,
+      lastTarget: null,
+      lastMovesRequired: 0,
+      replayRounds: [],
       createdAt: timestamp,
       lastActivityAt: timestamp,
       transitionTimer: null,
@@ -398,6 +410,9 @@ export class RoomManager {
       phase: 'waiting',
       players: new Map(),
       round: null,
+      lastTarget: null,
+      lastMovesRequired: 0,
+      replayRounds: [],
       createdAt: timestamp,
       lastActivityAt: timestamp,
       transitionTimer: null,
@@ -560,6 +575,15 @@ export class RoomManager {
     });
   }
 
+  /** Answers a replay request; null means the match is not stored. */
+  async sendReplay(userId: string, matchId: string): Promise<void> {
+    const socket = this.sockets.get(userId) ?? null;
+    if (!socket) return;
+    const stored = this.repo ? await this.repo.getMatchReplay(matchId) : null;
+    const replay = stored ?? this.replayCache.get(matchId) ?? null;
+    this.sendTo(socket, { type: 'REPLAY_STATE', replay });
+  }
+
   /** Sends the caller today's fastest solves for one tier. */
   async sendDailyLeaderboard(userId: string, difficulty: Difficulty): Promise<void> {
     const socket = this.sockets.get(userId) ?? null;
@@ -638,6 +662,7 @@ export class RoomManager {
       contestant.ready = contestant.isBot || room.mode === 'bot';
     }
 
+    room.replayRounds = [];
     this.broadcastRoomState(room);
     this.persistProgress(room);
 
@@ -733,6 +758,11 @@ export class RoomManager {
     for (const roomCode of [...this.rooms.keys()]) {
       this.destroyRoom(roomCode);
     }
+  }
+
+  /** Wait for the persistence queues, so a shutdown does not drop the last writes. */
+  async drainProgress(): Promise<void> {
+    await Promise.allSettled([...this.rooms.values()].map((room) => room.progressQueue));
   }
 
   /** Drop rooms that have been idle for 15 minutes. */
@@ -883,6 +913,19 @@ export class RoomManager {
 
     room.round = round;
     room.currentRound = roundNumber;
+    room.lastTarget = round.target;
+    room.lastMovesRequired = round.movesRequired;
+    if (room.replayRounds.length < MAX_REPLAY_ROUNDS) {
+      room.replayRounds.push({
+        roundNumber,
+        target: round.target,
+        cards: puzzle.cards.map(({ id, display, expr }) => ({ id, display, expr })),
+        winnerUserId: null,
+        winningExpr: null,
+        moves: [],
+        startedAtMs,
+      });
+    }
     room.phase = 'playing';
     this.touch(room);
 
@@ -942,6 +985,30 @@ export class RoomManager {
     this.persistProgress(room);
   }
 
+  /** Keep the move trace small and strictly ordered for the replay viewer. */
+  private recordReplayMove(
+    room: RoomRuntime,
+    player: PlayerRuntime,
+    move: MoveInput,
+    mergedCard: CardDTO,
+    startedAtMs: number,
+  ): void {
+    const replayRound = room.replayRounds[room.replayRounds.length - 1];
+    if (!replayRound || replayRound.roundNumber !== room.currentRound) return;
+    if (replayRound.moves.length >= MAX_REPLAY_MOVES_PER_ROUND) return;
+
+    replayRound.moves.push({
+      userId: player.userId,
+      cardAId: move.cardAId,
+      cardBId: move.cardBId,
+      operator: move.operator,
+      resultId: mergedCard.id,
+      resultDisplay: mergedCard.display,
+      resultExpr: mergedCard.expr,
+      atMs: Math.max(0, this.now() - startedAtMs),
+    });
+  }
+
   private publishBoardChange(
     room: RoomRuntime,
     player: PlayerRuntime,
@@ -977,6 +1044,7 @@ export class RoomManager {
       );
       player.board = result.nextState;
       player.movesCompleted = result.movesCompleted;
+      this.recordReplayMove(room, player, move, result.mergedCard, round.startedAtMs);
       this.publishBoardChange(room, player, round.roundNumber, notify);
 
       if (result.isWin) {
@@ -1016,6 +1084,11 @@ export class RoomManager {
     player.roundWins += 1;
     player.totalSolveMs += Math.max(0, timestamp - round.startedAtMs);
     player.solveCount += 1;
+    const replayRound = room.replayRounds[room.replayRounds.length - 1];
+    if (replayRound && replayRound.roundNumber === round.roundNumber) {
+      replayRound.winnerUserId = player.userId;
+      replayRound.winningExpr = winningExpr;
+    }
     room.phase = 'round_over';
     this.touch(room);
 
@@ -1179,6 +1252,59 @@ export class RoomManager {
       }
     }
 
+    // The replay is opt-in reading material, so a failed write never blocks the
+    // match result. It is stored for solo rounds too, where it is most useful.
+    if (this.repo) {
+      const createdAt = new Date(this.now()).toISOString();
+      const replay: MatchReplayDTO = {
+        matchId,
+        roomCode: room.code,
+        mode: room.mode,
+        difficulty: room.difficulty,
+        totalRounds: room.totalRounds,
+        winnerUserId,
+        createdAt,
+        players: standings.map((standing) => ({
+          userId: standing.userId,
+          playerName: standing.playerName,
+          isBot: standing.isBot,
+          score: standing.score,
+          roundsWon: standing.roundsWon,
+          eloBefore: standing.eloBefore,
+          eloAfter: standing.eloAfter,
+        })),
+        rounds: room.replayRounds.map((round) => ({
+          roundNumber: round.roundNumber,
+          target: round.target,
+          cards: round.cards,
+          winnerUserId: round.winnerUserId,
+          winningExpr: round.winningExpr,
+          moves: round.moves,
+        })),
+      };
+
+      this.replayCache.set(matchId, replay);
+      if (this.replayCache.size > 50) {
+        const oldest = this.replayCache.keys().next().value;
+        if (oldest) this.replayCache.delete(oldest);
+      }
+
+      try {
+        await this.repo.insertMatchReplay({
+          match_id: matchId,
+          room_code: room.code,
+          mode: room.mode,
+          difficulty: room.difficulty,
+          total_rounds: room.totalRounds,
+          winner_user_id: winnerUserId,
+          payload: replay,
+          created_at: createdAt,
+        });
+      } catch (error) {
+        console.error('[rooms] insertMatchReplay failed', error);
+      }
+    }
+
     // Elo and results are recorded for the forfeiter first; only now is the
     // seat released so the room can be collected if nobody is left.
     if (forfeitedUserId !== undefined) {
@@ -1285,8 +1411,10 @@ export class RoomManager {
       currentRound: room.currentRound,
       serverTimeMs: this.now(),
       deadlineMs: round && !round.resolved ? round.deadlineMs : null,
-      target: round ? round.target : null,
-      movesRequired: round ? round.movesRequired : 0,
+      // After the last round closes, keep the dealt target and merge count so a
+      // solo board never flips to "—" and "/ 0 merges" behind the summary.
+      target: round ? round.target : room.lastTarget,
+      movesRequired: round ? round.movesRequired : room.lastMovesRequired,
       players,
       cards: player.board.cards,
       canUndo: player.board.history.length > 0,

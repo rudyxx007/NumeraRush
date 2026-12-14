@@ -13,11 +13,14 @@
     "typecheck": "pnpm -r typecheck",
     "check": "biome check .",
     "check:fix": "biome check --write .",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "size": "node scripts/check-bundle.mjs",
+    "migrate": "node scripts/migrate.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "@playwright/test": "^1.65.2"
+    "@playwright/test": "^1.65.2",
+    "@sentry/vite-plugin": "^11"
   },
   "pnpm": {
     "overrides": {

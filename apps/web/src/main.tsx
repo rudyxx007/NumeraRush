@@ -3,10 +3,26 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { initObservability } from './lib/observability';
 import { initPowerSync, powerSyncDb } from './lib/powersync-db';
 import './index.css';
 
-void initPowerSync();
+// Start error reporting before any React code can throw.
+initObservability();
+
+/**
+ * The replica needs a worker and a WASM download. Start it after the first
+ * paint, so the lobby is interactive before that work begins.
+ */
+function startReplicaWhenIdle(): void {
+  const start = (): void => {
+    void initPowerSync();
+  };
+  const schedule =
+    window.requestIdleCallback ??
+    ((callback: IdleRequestCallback) => window.setTimeout(() => callback({} as IdleDeadline), 800));
+  schedule(start, { timeout: 2_500 });
+}
 
 // Production only: a stale service worker during local development is a trap.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -31,3 +47,5 @@ createRoot(container).render(
     </ErrorBoundary>
   </StrictMode>,
 );
+
+window.addEventListener('load', startReplicaWhenIdle, { once: true });

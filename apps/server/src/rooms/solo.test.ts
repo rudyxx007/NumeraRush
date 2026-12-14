@@ -5,6 +5,7 @@ import type {
   EloSnapshot,
   ISupabaseRepo,
   LiveProgressInsert,
+  MatchReplayInsert,
   MatchResultInsert,
   RecordMatchEloParams,
 } from '../db/supabase-repo';
@@ -31,6 +32,7 @@ class FakeSocket implements SocketSink {
 
 class FakeRepo implements ISupabaseRepo {
   readonly results: MatchResultInsert[] = [];
+  readonly replays: MatchReplayInsert[] = [];
   eloCalls = 0;
 
   async verifyUserToken(jwt: string): Promise<{ userId: string } | null> {
@@ -49,6 +51,14 @@ class FakeRepo implements ISupabaseRepo {
 
   async insertMatchResults(rows: MatchResultInsert[]): Promise<void> {
     this.results.push(...rows);
+  }
+
+  async insertMatchReplay(row: MatchReplayInsert): Promise<void> {
+    this.replays.push(row);
+  }
+
+  async getMatchReplay(): Promise<null> {
+    return null;
   }
 
   async recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>> {
@@ -275,6 +285,8 @@ describe('daily mode', () => {
     );
     const room = manager.getRoom('day124');
     const plan = room?.round?.puzzle.botMovePlan ?? [];
+    const dealtTarget = room?.round?.target ?? 0;
+    const dealtMoves = room?.round?.movesRequired ?? 0;
     for (const move of plan) {
       now += 500;
       manager.handleMove('u3', {
@@ -292,5 +304,14 @@ describe('daily mode', () => {
     const standings = socket.last('MATCH_OVER')?.standings ?? [];
     expect(standings).toHaveLength(1);
     expect(standings[0]?.eloAfter).toBe(1200);
+
+    // A state sent after the round closed (a rename here) must keep the dealt
+    // target and merge count, so the board never reads "—" and "/ 0".
+    manager.updatePlayerName('u3', 'Cy2');
+    const finalState = socket.last('ROOM_STATE');
+    expect(finalState?.phase).toBe('match_over');
+    expect(dealtMoves).toBeGreaterThan(0);
+    expect(finalState?.target).toBe(dealtTarget);
+    expect(finalState?.movesRequired).toBe(dealtMoves);
   });
 });

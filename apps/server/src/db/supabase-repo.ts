@@ -1,7 +1,15 @@
-import { BOT_PROFILES, type BotTier, type Difficulty, STARTING_ELO } from '@numera/shared';
+import {
+  BOT_PROFILES,
+  type BotTier,
+  type Difficulty,
+  type MatchReplayDTO,
+  MatchReplayDTOSchema,
+  STARTING_ELO,
+} from '@numera/shared';
 import { type SupabaseClient, createClient } from '@supabase/supabase-js';
 import { botMatchElo, pvpElo } from '../engine/elo';
 import { isSupabaseConfigured } from '../env';
+import { reportError } from '../observability';
 import type { DailyLeaderboardRow, DailySolveInsert, IDailyRepo } from './daily-repo';
 
 export interface LiveProgressInsert {
@@ -34,6 +42,17 @@ export interface MatchResultInsert {
   played_at: string;
 }
 
+export interface MatchReplayInsert {
+  match_id: string;
+  room_code: string;
+  mode: string;
+  difficulty: Difficulty;
+  total_rounds: number;
+  winner_user_id: string | null;
+  payload: MatchReplayDTO;
+  created_at: string;
+}
+
 export interface EloParticipant {
   userId: string;
   playerName: string;
@@ -62,6 +81,8 @@ export interface ISupabaseRepo {
   deleteRoomLiveProgress(roomCode: string): Promise<void>;
   pruneStaleLiveProgress(olderThanIso: string): Promise<void>;
   insertMatchResults(rows: MatchResultInsert[]): Promise<void>;
+  insertMatchReplay(row: MatchReplayInsert): Promise<void>;
+  getMatchReplay(matchId: string): Promise<MatchReplayDTO | null>;
   recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>>;
 }
 
@@ -114,6 +135,16 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
     this.client = createClient(config.url as string, config.secretKey as string, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
+  }
+
+  /**
+   * A failed write must never crash a match, but it must not disappear either:
+   * it increments a counter, writes a structured log and reaches the reporter.
+   */
+  private fail(operation: 'read' | 'write', table: string, error: unknown): void {
+    const wrapped =
+      error instanceof Error ? error : new Error(typeof error === 'string' ? error : 'unknown');
+    reportError(wrapped, { area: 'database', operation, table, handled: true });
   }
 
   async verifyUserToken(jwt: string): Promise<{ userId: string } | null> {
@@ -170,11 +201,9 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
       const { error } = await (this.client as SupabaseClient)
         .from('live_progress')
         .upsert(row, { onConflict: 'id' });
-      if (error) {
-        console.error('[supabase] upsertLiveProgress rejected', error.message);
-      }
+      if (error) this.fail('write', 'live_progress', error.message);
     } catch (error) {
-      console.error('[supabase] upsertLiveProgress threw', error);
+      this.fail('write', 'live_progress', error);
     }
   }
 
@@ -185,11 +214,9 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         .from('live_progress')
         .delete()
         .eq('room_code', roomCode);
-      if (error) {
-        console.error('[supabase] deleteRoomLiveProgress rejected', error.message);
-      }
+      if (error) this.fail('write', 'live_progress', error.message);
     } catch (error) {
-      console.error('[supabase] deleteRoomLiveProgress threw', error);
+      this.fail('write', 'live_progress', error);
     }
   }
 
@@ -200,11 +227,9 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         .from('live_progress')
         .delete()
         .lt('updated_at', olderThanIso);
-      if (error) {
-        console.error('[supabase] pruneStaleLiveProgress rejected', error.message);
-      }
+      if (error) this.fail('write', 'live_progress', error.message);
     } catch (error) {
-      console.error('[supabase] pruneStaleLiveProgress threw', error);
+      this.fail('write', 'live_progress', error);
     }
   }
 
@@ -213,11 +238,43 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
     if (rows.length === 0) return;
     try {
       const { error } = await (this.client as SupabaseClient).from('match_results').insert(rows);
-      if (error) {
-        console.error('[supabase] insertMatchResults rejected', error.message);
-      }
+      if (error) this.fail('write', 'match_results', error.message);
     } catch (error) {
-      console.error('[supabase] insertMatchResults threw', error);
+      this.fail('write', 'match_results', error);
+    }
+  }
+
+  async insertMatchReplay(row: MatchReplayInsert): Promise<void> {
+    if (this.devMode) return;
+    try {
+      const { error } = await (this.client as SupabaseClient)
+        .from('match_replays')
+        .upsert(row, { onConflict: 'match_id' });
+      if (error) this.fail('write', 'match_replays', error.message);
+    } catch (error) {
+      this.fail('write', 'match_replays', error);
+    }
+  }
+
+  async getMatchReplay(matchId: string): Promise<MatchReplayDTO | null> {
+    if (this.devMode) return null;
+    try {
+      const { data, error } = await (this.client as SupabaseClient)
+        .from('match_replays')
+        .select('payload')
+        .eq('match_id', matchId)
+        .maybeSingle();
+
+      if (error) {
+        this.fail('read', 'match_replays', error.message);
+        return null;
+      }
+      const payload = (data as { payload?: unknown } | null)?.payload;
+      const parsed = MatchReplayDTOSchema.safeParse(payload);
+      return parsed.success ? parsed.data : null;
+    } catch (error) {
+      this.fail('read', 'match_replays', error);
+      return null;
     }
   }
 
@@ -234,7 +291,7 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         .maybeSingle();
 
       if (error) {
-        console.error('[supabase] recordDailySolve read rejected', error.message);
+        this.fail('read', 'daily_solves', error.message);
         return;
       }
 
@@ -254,11 +311,9 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         },
         { onConflict: 'day,user_id,difficulty' },
       );
-      if (upsertError) {
-        console.error('[supabase] recordDailySolve rejected', upsertError.message);
-      }
+      if (upsertError) this.fail('write', 'daily_solves', upsertError.message);
     } catch (error) {
-      console.error('[supabase] recordDailySolve threw', error);
+      this.fail('write', 'daily_solves', error);
     }
   }
 
@@ -279,12 +334,12 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         .limit(limit);
 
       if (error) {
-        console.error('[supabase] getDailyLeaderboard rejected', error.message);
+        this.fail('read', 'daily_solves', error.message);
         return [];
       }
       return ((data ?? []) as Array<Record<string, unknown>>).map(toDailyRow);
     } catch (error) {
-      console.error('[supabase] getDailyLeaderboard threw', error);
+      this.fail('read', 'daily_solves', error);
       return [];
     }
   }
@@ -307,7 +362,7 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
       if (error || !data) return null;
       return toDailyRow(data as Record<string, unknown>);
     } catch (error) {
-      console.warn('[supabase] getDailySolve threw', error);
+      this.fail('read', 'daily_solves', error);
       return null;
     }
   }
@@ -367,9 +422,7 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         )
         .in('id', ids);
 
-      if (error) {
-        console.error('[supabase] recordMatchElo read rejected', error.message);
-      }
+      if (error) this.fail('read', 'player_stats', error.message);
 
       const existingRows = new Map<string, PlayerStatsRow>();
       for (const row of (data ?? []) as PlayerStatsRow[]) {
@@ -461,14 +514,12 @@ export class SupabaseRepo implements ISupabaseRepo, IDailyRepo {
         const { error: upsertError } = await (this.client as SupabaseClient)
           .from('player_stats')
           .upsert(row, { onConflict: 'id' });
-        if (upsertError) {
-          console.error('[supabase] player_stats upsert rejected', upsertError.message);
-        }
+        if (upsertError) this.fail('write', 'player_stats', upsertError.message);
       }
 
       return snapshots;
     } catch (error) {
-      console.error('[supabase] recordMatchElo threw', error);
+      this.fail('write', 'player_stats', error);
       return fallback;
     }
   }

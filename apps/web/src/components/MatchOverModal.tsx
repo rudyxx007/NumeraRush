@@ -1,6 +1,7 @@
-import { ArrowLeft, RotateCcw, X } from 'lucide-react';
-import { useRef } from 'react';
+import { ArrowLeft, Film, RotateCcw, Share2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useModalDialog } from '../hooks/useModalDialog';
+import { buildResultCardData, shareResultCard } from '../lib/result-card';
 import { exitRoom } from '../lib/route';
 import { useGameStore } from '../store/game-store';
 
@@ -11,13 +12,46 @@ function formatSolve(ms: number): string {
 export function MatchOverModal() {
   const matchOver = useGameStore((state) => state.matchOver);
   const userId = useGameStore((state) => state.userId);
+  const room = useGameStore((state) => state.room);
   const rematch = useGameStore((state) => state.rematch);
   const dismiss = useGameStore((state) => state.dismissMatchOver);
+  const openReplay = useGameStore((state) => state.openReplay);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const [shareState, setShareState] = useState<'idle' | 'busy' | 'shared' | 'saved' | 'error'>(
+    'idle',
+  );
 
   useModalDialog(dialogRef, matchOver !== null, dismiss);
 
   if (!matchOver) return null;
+
+  const handleShare = async (): Promise<void> => {
+    setShareState('busy');
+    try {
+      const data = buildResultCardData({
+        matchOver,
+        userId,
+        roomCode: room?.roomCode ?? '—',
+        mode: room?.mode ?? 'pvp',
+        totalRounds: room?.totalRounds ?? 1,
+      });
+      const result = await shareResultCard(data);
+      setShareState(result === 'shared' ? 'shared' : result === 'saved' ? 'saved' : 'idle');
+    } catch {
+      setShareState('error');
+    }
+  };
+
+  const shareLabel =
+    shareState === 'busy'
+      ? 'Preparing…'
+      : shareState === 'shared'
+        ? 'Shared'
+        : shareState === 'saved'
+          ? 'Saved PNG'
+          : shareState === 'error'
+            ? 'Could not share'
+            : 'Share result';
 
   const winner = matchOver.standings.find((standing) => standing.userId === matchOver.winnerUserId);
   const isDraw = matchOver.winnerUserId === null;
@@ -170,7 +204,25 @@ export function MatchOverModal() {
             </table>
           </div>
 
-          <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => openReplay(matchOver.matchId)}
+              className="btn btn-quiet btn-lg"
+            >
+              <Film size={15} /> Watch replay
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              disabled={shareState === 'busy'}
+              className="btn btn-quiet btn-lg"
+            >
+              <Share2 size={15} /> {shareLabel}
+            </button>
+          </div>
+
+          <div className="mt-2 flex flex-col gap-2 sm:flex-row">
             <button type="button" onClick={rematch} className="btn btn-solid btn-lg flex-1">
               <RotateCcw size={15} /> Rematch
             </button>

@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   HelpCircle,
+  Keyboard,
   Pencil,
   Sparkles,
   Trophy,
@@ -42,6 +43,7 @@ export function HeaderBar() {
   const wsStatus = useGameStore((state) => state.wsStatus);
   const toggleLeaderboard = useGameStore((state) => state.toggleLeaderboard);
   const openTutorial = useGameStore((state) => state.openTutorial);
+  const toggleHelp = useGameStore((state) => state.toggleHelp);
   const inRoom = useGameStore((state) => state.room !== null);
   const muted = useSoundStore((state) => state.muted);
   const toggleMuted = useSoundStore((state) => state.toggleMuted);
@@ -198,6 +200,17 @@ export function HeaderBar() {
           >
             <HelpCircle size={14} />
             <span className="hidden md:inline">How to play</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleHelp()}
+            className="btn btn-quiet hidden px-2.5 py-1.5 sm:inline-flex"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            <Keyboard size={14} />
+            <span className="kbd">?</span>
           </button>
 
           <button

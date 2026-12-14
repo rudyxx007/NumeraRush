@@ -5,6 +5,7 @@ import {
   type GameMode,
   type HintMessage,
   type MatchOverMessage,
+  type MatchReplayDTO,
   type Operator,
   ROOM_CODE_LENGTH,
   type RoomStateMessage,
@@ -75,15 +76,22 @@ interface GameStore {
   selectedOperator: Operator | null;
   roundSummary: RoundOverMessage | null;
   matchOver: MatchOverMessage | null;
-  error: { code: string; message: string } | null;
+  error: { code: string; message: string; retryAfterMs?: number } | null;
   leaderboardOpen: boolean;
   hint: HintMessage | null;
   daily: DailyStateMessage | null;
   tutorialOpen: boolean;
+  helpOpen: boolean;
+  replayOpen: boolean;
+  replayLoading: boolean;
+  replay: MatchReplayDTO | null;
 
   connect: () => void;
   setPlayerName: (name: string) => void;
   toggleLeaderboard: (open?: boolean) => void;
+  toggleHelp: (open?: boolean) => void;
+  openReplay: (matchId: string) => void;
+  closeReplay: () => void;
   selectCard: (cardId: string) => void;
   selectOperator: (operator: Operator) => void;
   clearSelection: () => void;
@@ -138,6 +146,10 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       case 'DAILY_STATE':
         set({ daily: message });
+        break;
+
+      case 'REPLAY_STATE':
+        set({ replay: message.replay, replayLoading: false });
         break;
 
       case 'ROOM_STATE': {
@@ -265,7 +277,13 @@ export const useGameStore = create<GameStore>((set, get) => {
             selectedOperator: null,
           });
         }
-        set({ error: { code: message.code, message: message.message } });
+        set({
+          error: {
+            code: message.code,
+            message: message.message,
+            ...(message.retryAfterMs === undefined ? {} : { retryAfterMs: message.retryAfterMs }),
+          },
+        });
         break;
       }
     }
@@ -288,6 +306,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     hint: null,
     daily: null,
     tutorialOpen: !hasSeenTutorial(),
+    helpOpen: false,
+    replayOpen: false,
+    replayLoading: false,
+    replay: null,
 
     connect: () => {
       if (client) {
@@ -323,6 +345,21 @@ export const useGameStore = create<GameStore>((set, get) => {
     toggleLeaderboard: (open) => {
       set((state) => ({ leaderboardOpen: open ?? !state.leaderboardOpen }));
     },
+
+    toggleHelp: (open) => {
+      set((state) => ({ helpOpen: open ?? !state.helpOpen }));
+    },
+
+    openReplay: (matchId) => {
+      set({ replayOpen: true, replay: null, replayLoading: true });
+      const sent = client?.send({ type: 'GET_REPLAY', matchId });
+      if (!sent) {
+        set({ replayLoading: false });
+        disconnectNotice('Connection lost — the replay was not loaded. Reconnecting…');
+      }
+    },
+
+    closeReplay: () => set({ replayOpen: false, replay: null, replayLoading: false }),
 
     selectCard: (cardId) => {
       const { room, selectedCardId, selectedOperator } = get();

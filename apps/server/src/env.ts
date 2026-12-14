@@ -19,6 +19,11 @@ const EnvSchema = z.object({
   SUPABASE_URL: z.string().optional().default(''),
   SUPABASE_SECRET_KEY: z.string().optional().default(''),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Optional: error reporting. Any Sentry-compatible DSN works (Sentry, Better Stack).
+  SENTRY_DSN: z.string().optional().default(''),
+  SENTRY_ENVIRONMENT: z.string().optional().default(''),
+  // Optional: lets /healthz prove the PowerSync endpoint answers.
+  POWERSYNC_URL: z.string().optional().default(''),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

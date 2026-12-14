@@ -52,6 +52,12 @@ class StubRepo implements ISupabaseRepo {
 
   async insertMatchResults(): Promise<void> {}
 
+  async insertMatchReplay(): Promise<void> {}
+
+  async getMatchReplay(): Promise<null> {
+    return null;
+  }
+
   async recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>> {
     const snapshots: Record<string, EloSnapshot> = {};
     for (const participant of params.participants) {
@@ -287,6 +293,29 @@ describe('WebSocket handler', () => {
     const closeInfo = await client.waitForClose(4000);
     expect(closeInfo.code).toBe(1008);
     expect(client.hasError(['RATE_LIMITED'])).toBe(true);
+  });
+
+  it('tells a rate-limited player how long the action stays blocked', async () => {
+    harness = await startHarness();
+    const client = await harness.connect();
+
+    client.send({ type: 'AUTH', token: AUTH_TOKEN, playerName: 'Tester' });
+    await client.waitFor('AUTH_OK');
+
+    // The room budget is 6 per minute, so the seventh request is refused.
+    for (let index = 0; index < 7; index += 1) {
+      client.send({
+        type: 'CREATE_ROOM',
+        difficulty: 'easy',
+        totalRounds: 1,
+        mode: 'practice',
+      });
+    }
+
+    const error = await client.waitForMatch('ERROR', (message) => message.code === 'RATE_LIMITED');
+    expect(error.message.length).toBeGreaterThan(0);
+    expect(error.retryAfterMs).toBeGreaterThan(0);
+    expect(error.retryAfterMs).toBeLessThanOrEqual(60_000);
   });
 
   it('auto-matches two queued WebSocket players by Elo and lets both submit moves', async () => {

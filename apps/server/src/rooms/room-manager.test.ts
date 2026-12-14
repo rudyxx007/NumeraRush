@@ -4,6 +4,7 @@ import type {
   EloSnapshot,
   ISupabaseRepo,
   LiveProgressInsert,
+  MatchReplayInsert,
   MatchResultInsert,
   RecordMatchEloParams,
 } from '../db/supabase-repo';
@@ -36,6 +37,7 @@ class FakeSocket implements SocketSink {
 class MockRepo implements ISupabaseRepo {
   readonly progress = new Map<string, LiveProgressInsert>();
   readonly results: MatchResultInsert[] = [];
+  readonly replays: MatchReplayInsert[] = [];
   readonly deletedRooms: string[] = [];
   readonly prunedBefore: string[] = [];
   eloCalls = 0;
@@ -62,6 +64,14 @@ class MockRepo implements ISupabaseRepo {
 
   async insertMatchResults(rows: MatchResultInsert[]): Promise<void> {
     this.results.push(...rows);
+  }
+
+  async insertMatchReplay(row: MatchReplayInsert): Promise<void> {
+    this.replays.push(row);
+  }
+
+  async getMatchReplay(): Promise<null> {
+    return null;
   }
 
   async recordMatchElo(params: RecordMatchEloParams): Promise<Record<string, EloSnapshot>> {
@@ -236,6 +246,22 @@ describe('RoomManager', () => {
     expect(repo.results[0]?.match_winner).toBe(true);
     expect(repo.results[1]?.match_winner).toBe(false);
     expect(repo.progress.get('ABC123:u1')?.phase).toBe('match_over');
+
+    // The replay is written with the result, and its trace is in move order.
+    expect(repo.replays).toHaveLength(1);
+    const replay = repo.replays[0];
+    expect(replay?.match_id).toBe(matchOver?.matchId);
+    expect(replay?.winner_user_id).toBe('u1');
+    expect(replay?.payload.rounds).toHaveLength(1);
+    expect(replay?.payload.rounds[0]?.target).toBe(36);
+    expect(replay?.payload.rounds[0]?.moves.map((move) => move.resultDisplay)).toEqual([
+      '24',
+      '72',
+      '36',
+    ]);
+    expect(replay?.payload.rounds[0]?.moves.map((move) => move.userId)).toEqual(['u1', 'u1', 'u1']);
+    expect(replay?.payload.rounds[0]?.winnerUserId).toBe('u1');
+    expect(replay?.payload.players[0]?.eloAfter).toBe(1216);
 
     await vi.advanceTimersByTimeAsync(60_000);
     await drainProgress(manager);

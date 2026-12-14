@@ -43,6 +43,55 @@ export interface MatchStandingDTO {
   eloAfter: number;
 }
 
+export interface ReplayCardDTO {
+  id: string;
+  display: string;
+  expr: string;
+}
+
+export interface ReplayMoveDTO {
+  userId: string;
+  cardAId: string;
+  cardBId: string;
+  operator: Operator;
+  resultId: string;
+  resultDisplay: string;
+  resultExpr: string;
+  /** Milliseconds after the round started. */
+  atMs: number;
+}
+
+export interface ReplayRoundDTO {
+  roundNumber: number;
+  target: number;
+  cards: ReplayCardDTO[];
+  winnerUserId: string | null;
+  winningExpr: string | null;
+  moves: ReplayMoveDTO[];
+}
+
+export interface ReplayPlayerDTO {
+  userId: string;
+  playerName: string;
+  isBot: boolean;
+  score: number;
+  roundsWon: number;
+  eloBefore: number;
+  eloAfter: number;
+}
+
+export interface MatchReplayDTO {
+  matchId: string;
+  roomCode: string;
+  mode: GameMode;
+  difficulty: Difficulty;
+  totalRounds: number;
+  winnerUserId: string | null;
+  createdAt: string;
+  players: ReplayPlayerDTO[];
+  rounds: ReplayRoundDTO[];
+}
+
 export const DifficultySchema = z.enum(['easy', 'medium', 'hard', 'scott_wu']);
 export const OperatorSchema = z.enum(['+', '-', '*', '/']);
 export const BotTierSchema = z.enum(['rookie', 'tactician', 'grandmaster']);
@@ -179,6 +228,11 @@ export const LeaveQueueMessageSchema = z.object({
   type: z.literal('LEAVE_QUEUE'),
 });
 
+export const GetReplayMessageSchema = z.object({
+  type: z.literal('GET_REPLAY'),
+  matchId: z.string().min(1).max(64),
+});
+
 export const PingMessageSchema = z.object({
   type: z.literal('PING'),
 });
@@ -199,6 +253,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   LeaveQueueMessageSchema,
   RequestHintMessageSchema,
   GetDailyMessageSchema,
+  GetReplayMessageSchema,
   PingMessageSchema,
 ]);
 
@@ -218,6 +273,7 @@ export type JoinQueueMessage = z.infer<typeof JoinQueueMessageSchema>;
 export type LeaveQueueMessage = z.infer<typeof LeaveQueueMessageSchema>;
 export type RequestHintMessage = z.infer<typeof RequestHintMessageSchema>;
 export type GetDailyMessage = z.infer<typeof GetDailyMessageSchema>;
+export type GetReplayMessage = z.infer<typeof GetReplayMessageSchema>;
 export type PingMessage = z.infer<typeof PingMessageSchema>;
 
 /* ------------------------------------------------------------------ */
@@ -287,10 +343,60 @@ export const MatchOverMessageSchema = z.object({
   standings: z.array(MatchStandingDTOSchema),
 });
 
+export const ReplayCardDTOSchema = z.object({
+  id: z.string().min(1),
+  display: z.string(),
+  expr: z.string(),
+});
+
+export const ReplayMoveDTOSchema = z.object({
+  userId: z.string(),
+  cardAId: z.string(),
+  cardBId: z.string(),
+  operator: OperatorSchema,
+  resultId: z.string(),
+  resultDisplay: z.string(),
+  resultExpr: z.string(),
+  atMs: z.number().int().nonnegative(),
+});
+
+export const ReplayRoundDTOSchema = z.object({
+  roundNumber: z.number().int().nonnegative(),
+  target: z.number().int(),
+  cards: z.array(ReplayCardDTOSchema),
+  winnerUserId: z.string().nullable(),
+  winningExpr: z.string().nullable(),
+  moves: z.array(ReplayMoveDTOSchema),
+});
+
+export const ReplayPlayerDTOSchema = z.object({
+  userId: z.string(),
+  playerName: z.string(),
+  isBot: z.boolean(),
+  score: z.number().int(),
+  roundsWon: z.number().int(),
+  eloBefore: z.number().int(),
+  eloAfter: z.number().int(),
+});
+
+export const MatchReplayDTOSchema = z.object({
+  matchId: z.string().min(1),
+  roomCode: z.string(),
+  mode: GameModeSchema,
+  difficulty: DifficultySchema,
+  totalRounds: z.number().int(),
+  winnerUserId: z.string().nullable(),
+  createdAt: z.string(),
+  players: z.array(ReplayPlayerDTOSchema),
+  rounds: z.array(ReplayRoundDTOSchema),
+});
+
 export const ErrorMessageSchema = z.object({
   type: z.literal('ERROR'),
   code: ErrorCodeSchema,
   message: z.string(),
+  /** Milliseconds until the blocked action is allowed again. */
+  retryAfterMs: z.number().int().nonnegative().optional(),
 });
 
 export const QueueStatusMessageSchema = z.object({
@@ -329,6 +435,12 @@ export const DailyStateMessageSchema = z.object({
   yourBestMs: z.number().int().nullable(),
 });
 
+export const ReplayStateMessageSchema = z.object({
+  type: z.literal('REPLAY_STATE'),
+  /** null when the match is not stored, for example after a server restart. */
+  replay: MatchReplayDTOSchema.nullable(),
+});
+
 export const PongMessageSchema = z.object({
   type: z.literal('PONG'),
 });
@@ -343,6 +455,7 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
   QueueStatusMessageSchema,
   HintMessageSchema,
   DailyStateMessageSchema,
+  ReplayStateMessageSchema,
   ErrorMessageSchema,
   PongMessageSchema,
 ]);

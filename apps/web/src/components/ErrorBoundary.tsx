@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react';
+import { captureError } from '../lib/observability';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -27,7 +28,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: unknown, info: unknown): void {
-    console.error('[ui] unhandled render error', error, info);
+    captureError(error, { area: 'render', componentStack: String(info) });
   }
 
   render(): ReactNode {

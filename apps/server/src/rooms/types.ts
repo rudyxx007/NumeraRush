@@ -1,4 +1,11 @@
-import type { BotTier, Difficulty, GameMode, RoomPhase } from '@numera/shared';
+import type {
+  BotTier,
+  Difficulty,
+  GameMode,
+  Operator,
+  ReplayCardDTO,
+  RoomPhase,
+} from '@numera/shared';
 import type { GeneratedPuzzle } from '../engine/puzzle-generator';
 import type { PlayerBoardState } from '../engine/rule-engine';
 
@@ -36,6 +43,27 @@ export interface RoundRuntime {
   botRunner: { stop: () => void } | null;
 }
 
+export interface ReplayMoveRuntime {
+  userId: string;
+  cardAId: string;
+  cardBId: string;
+  operator: Operator;
+  resultId: string;
+  resultDisplay: string;
+  resultExpr: string;
+  atMs: number;
+}
+
+export interface ReplayRoundRuntime {
+  roundNumber: number;
+  target: number;
+  cards: ReplayCardDTO[];
+  winnerUserId: string | null;
+  winningExpr: string | null;
+  moves: ReplayMoveRuntime[];
+  startedAtMs: number;
+}
+
 export interface RoomRuntime {
   code: string;
   mode: GameMode;
@@ -46,6 +74,12 @@ export interface RoomRuntime {
   phase: RoomPhase;
   players: Map<string, PlayerRuntime>;
   round: RoundRuntime | null;
+  /** Last dealt target, kept after the round closes so the board still reads true. */
+  lastTarget: number | null;
+  /** Last dealt merge count, kept for the same reason. */
+  lastMovesRequired: number;
+  /** Move trace for the replay viewer, in round order. */
+  replayRounds: ReplayRoundRuntime[];
   createdAt: number;
   lastActivityAt: number;
   transitionTimer: ReturnType<typeof setTimeout> | null;
