@@ -25,11 +25,27 @@ function hasUsablePowerSyncUrl(value: string | undefined): boolean {
   }
 }
 
+/**
+ * PowerSync SQLite runs on WebAssembly. Some headless environments have no
+ * WebAssembly global, so the worker would throw before it can fail cleanly.
+ * Treat that like a missing URL: warn once and degrade to empty panels.
+ */
+function hasWebAssembly(): boolean {
+  return typeof WebAssembly !== 'undefined';
+}
+
 export function initPowerSync(): Promise<void> {
   const endpoint = import.meta.env.VITE_POWERSYNC_URL as string | undefined;
   if (!hasUsablePowerSyncUrl(endpoint)) {
     console.warn(
       '[powersync] No usable VITE_POWERSYNC_URL — live panels stay empty instead of retrying.',
+    );
+    return Promise.resolve();
+  }
+
+  if (!hasWebAssembly()) {
+    console.warn(
+      '[powersync] WebAssembly is not available — live panels stay empty instead of retrying.',
     );
     return Promise.resolve();
   }
