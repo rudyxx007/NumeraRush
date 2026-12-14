@@ -36,10 +36,9 @@ jobs:
             echo "Demo scripts are missing. Nothing is recorded." >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # No version input: the action reads packageManager from package.json.
       - uses: pnpm/action-setup@v4
         if: steps.demo.outputs.ready == 'true'
-        with:
-          version: 9
 
       - uses: actions/setup-node@v4
         if: steps.demo.outputs.ready == 'true'
