@@ -75,6 +75,17 @@ Nothing in the app names Better Stack, so that swap stays possible.
 
 ## Setup steps
 
+Steps 1-4 are done. Better Stack holds two Errors applications:
+
+- `NumeraRush API` (platform `fastify_errors`), used by `SENTRY_DSN` on Render.
+- `NumeraRush Web` (platform `react_errors`), used by `VITE_SENTRY_DSN` on Vercel.
+
+Its Sentry-compatible DSN accepts normal Sentry envelopes, so the existing SDK
+calls work unchanged. Neither app uses `SENTRY_AUTH_TOKEN`: that plugin uploads
+source maps to sentry.io itself, so leave it unset to keep the build plain.
+
+To repeat or move this setup:
+
 1. Create a Better Stack account and an **Errors** project. Copy its DSN.
    (Or create a Sentry project; the steps are the same.)
 2. Render, service `numerarush` -> Environment:
@@ -82,10 +93,8 @@ Nothing in the app names Better Stack, so that swap stays possible.
    - `SENTRY_ENVIRONMENT` = `production`
    - `POWERSYNC_URL` = the same value as `VITE_POWERSYNC_URL`
 3. Vercel, project `numera-rush` -> Settings -> Environment Variables:
-   - `VITE_SENTRY_DSN` = the same DSN (the browser project, if you split them)
+   - `VITE_SENTRY_DSN` = the browser DSN
    - `VITE_SENTRY_ENVIRONMENT` = `production`
-   - `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` for source-map upload
-     (build-time only; never expose the token to the browser)
 4. Redeploy both services.
 5. Connect Render's log stream to Better Stack (Render -> Settings -> Log
    Streams -> HTTPS endpoint) if you want request logs in the same place.
@@ -99,6 +108,15 @@ Nothing in the app names Better Stack, so that swap stays possible.
      `daily_solves` table on day one.
    - **Frontend**: any new error issue in the browser project.
 7. Send every alert to email and to a chat channel you actually read.
+
+### UptimeRobot today
+
+The uptime monitor is `NumeraRush API` on `https://numerarush.onrender.com/healthz`,
+checked every 5 minutes. The current UptimeRobot page has no separate
+"Alert Contacts" page and no test button. Contacts live in the monitor edit page
+under **Notifications and alerts**: tick **E-mail**, then **Save changes**. To
+prove delivery without touching the real monitor, make a second monitor on a URL
+that always fails, watch the e-mail arrive, then delete that monitor.
 
 ## Privacy
 
