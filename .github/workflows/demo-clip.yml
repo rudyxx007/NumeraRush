@@ -68,7 +68,13 @@ jobs:
         if: steps.demo.outputs.ready == 'true'
         run: |
           VIDEO=$(find test-results -name 'video.webm' | head -1)
+          echo "recorded: $VIDEO"
           test -n "$VIDEO"
+          if ! command -v ffmpeg >/dev/null; then
+            echo "ffmpeg is missing, installing it"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
           ffmpeg -y -i "$VIDEO" -t 12 \
             -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p \
             -vf "scale=1280:720" -an -movflags +faststart \
