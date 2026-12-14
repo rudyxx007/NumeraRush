@@ -8,8 +8,9 @@ test('NumeraRush README showcase demo flow', async ({ page }) => {
   if (await skipTutorial.isVisible({ timeout: 3_000 }).catch(() => false)) {
     await skipTutorial.click();
   }
-  await expect(page.getByText('ws live')).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('sqlite synced')).toBeVisible({ timeout: 30_000 });
+  // The status line shows up twice (header and lobby card), so take the first.
+  await expect(page.getByText('ws live').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('sqlite synced').first()).toBeVisible({ timeout: 30_000 });
 
   const startBtn = page.getByRole('button', { name: 'Start bot duel' });
   await expect(startBtn).toBeEnabled({ timeout: 15_000 });
