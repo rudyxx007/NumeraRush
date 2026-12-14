@@ -1254,7 +1254,9 @@ export class RoomManager {
 
     // The replay is opt-in reading material, so a failed write never blocks the
     // match result. It is stored for solo rounds too, where it is most useful.
-    if (this.repo) {
+    // The in-memory cache fills with or without a database, so a dev server
+    // (and the e2e suite) can answer replay requests too.
+    {
       const createdAt = new Date(this.now()).toISOString();
       const replay: MatchReplayDTO = {
         matchId,
@@ -1290,7 +1292,7 @@ export class RoomManager {
       }
 
       try {
-        await this.repo.insertMatchReplay({
+        await this.repo?.insertMatchReplay({
           match_id: matchId,
           room_code: room.code,
           mode: room.mode,
